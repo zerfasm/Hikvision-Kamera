@@ -841,6 +841,16 @@ class HikvisionPTZ extends IPSModule
             return false;
         }
         [$path, $xpath] = self::DETECTIONS[$Ident];
+        // Smart events can only be enabled when a region/line has been drawn in the camera
+        if ($Enabled && $Ident !== 'DetectMotion') {
+            $body = $this->Get(sprintf($path, $this->Channel()), true);
+            if ($body !== false && stripos($body, '<positionX>') === false) {
+                $message = $this->Translate('No area or line is drawn for this detection yet. Please draw and save it in the camera web interface first (Configuration > Event > Smart Event).');
+                $this->LogMessage($message, KL_WARNING);
+                trigger_error($message, E_USER_WARNING);
+                return false;
+            }
+        }
         $ok = $this->ModifyResource(sprintf($path, $this->Channel()), [$xpath => $Enabled ? 'true' : 'false']);
         if ($ok) {
             $this->SetValue($Ident, $Enabled);
