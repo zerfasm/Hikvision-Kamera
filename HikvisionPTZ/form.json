@@ -414,6 +414,23 @@
                     "type": "Button",
                     "caption": "Show raw image configuration (support)",
                     "onClick": "HIKPTZ_ShowImageXML($id);"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "RawPath",
+                            "caption": "ISAPI path(s), comma separated",
+                            "width": "500px",
+                            "value": "/ISAPI/Smart/FieldDetection/1, /ISAPI/Smart/FieldDetection/1/capabilities"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "Show raw data (support)",
+                            "onClick": "HIKPTZ_ShowRaw($id, $RawPath);"
+                        }
+                    ]
                 }
             ]
         }

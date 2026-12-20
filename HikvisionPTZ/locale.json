@@ -181,7 +181,9 @@
             "Fluorescent lamp": "Leuchtstofflampe",
             "Sodium lamp": "Natriumdampflampe",
             "Semi-automatic": "Halbautomatisch",
-            "The camera rejected the setting %s.": "Die Kamera hat die Einstellung %s abgelehnt."
+            "The camera rejected the setting %s.": "Die Kamera hat die Einstellung %s abgelehnt.",
+            "ISAPI path(s), comma separated": "ISAPI-Pfad(e), durch Komma getrennt",
+            "Show raw data (support)": "Rohdaten anzeigen (Support)"
         }
     }
 }

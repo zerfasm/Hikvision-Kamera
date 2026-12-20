@@ -704,6 +704,21 @@ class HikvisionPTZ extends IPSModule
         }
     }
 
+    /** Diagnostics: shows the raw XML of any ISAPI path (GET only, changes nothing). */
+    public function ShowRaw(string $Path): void
+    {
+        $out = [];
+        foreach (array_filter(array_map('trim', explode(',', $Path))) as $path) {
+            if ($path[0] !== '/') {
+                $path = '/' . $path;
+            }
+            $body = $this->Get($path, true);
+            $out[] = '### ' . $path . "\n" . ($body === false ? $this->Translate('not supported') : $body);
+            $this->SendDebug('Raw', $path . ' ' . ($body === false ? '-' : $body), 0);
+        }
+        echo substr(implode("\n\n", $out), 0, 20000);
+    }
+
     /** Diagnostics: shows the raw image configuration of the camera (to find unsupported or differently named settings). */
     public function ShowImageXML(): void
     {
