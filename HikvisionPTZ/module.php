@@ -821,6 +821,37 @@ class HikvisionPTZ extends IPSModule
         return true;
     }
 
+    /**
+     * Sets the configured stream to a 16:9 resolution and H.264, so that it is shown undistorted
+     * and plays in the browser. Stream: 1 = main, 2 = sub, 3 = third stream.
+     */
+    public function ConfigureStream(int $Stream, int $Width, int $Height): void
+    {
+        $path = sprintf('/ISAPI/Streaming/channels/%d%02d', $this->Channel(), max(1, $Stream));
+        $ok = $this->ModifyResource($path, [
+            'Video/videoCodecType'         => 'H.264',
+            'Video/videoResolutionWidth'   => (string) $Width,
+            'Video/videoResolutionHeight'  => (string) $Height
+        ]);
+        if ($ok) {
+            echo sprintf($this->Translate('Stream set to %d x %d (H.264).'), $Width, $Height);
+            return;
+        }
+        $options = '';
+        $capabilities = $this->Get($path . '/capabilities', true);
+        if ($capabilities !== false && preg_match('/<videoResolutionWidth[^>]*opt="([^"]+)"/', $capabilities, $w)
+            && preg_match('/<videoResolutionHeight[^>]*opt="([^"]+)"/', $capabilities, $h)) {
+            $ws = explode(',', $w[1]);
+            $hs = explode(',', $h[1]);
+            $pairs = [];
+            foreach ($ws as $i => $width) {
+                $pairs[] = $width . ' x ' . ($hs[$i] ?? '?');
+            }
+            $options = "\n\n" . $this->Translate('Resolutions offered by the camera:') . ' ' . implode(', ', $pairs);
+        }
+        echo $this->Translate('The camera rejected the resolution. See the message log for details.') . $options;
+    }
+
     /** Returns the RTSP URL (incl. credentials) of the configured stream. */
     public function GetStreamURL(): string
     {

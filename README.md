@@ -70,6 +70,7 @@ HIKPTZ_SetDetection(int $InstanzID, string $Ident, bool $Aktiv);    // z. B. 'De
 HIKPTZ_UpdateStatus(int $InstanzID);
 HIKPTZ_UpdateSnapshot(int $InstanzID);
 HIKPTZ_GetStreamURL(int $InstanzID);
+HIKPTZ_ConfigureStream(int $InstanzID, int $Stream, int $Breite, int $Hoehe);   // 1 Haupt-, 2 Substream
 HIKPTZ_GetDeviceInfo(int $InstanzID);
 HIKPTZ_Reboot(int $InstanzID);
 ```
@@ -89,6 +90,7 @@ HIKPTZ_SetImageSetting(12345, 'DayNight', 2);   // 0 Auto, 1 Tag, 2 Nacht, 3 Zei
 ```
 
 ## Fehlersuche
+- **Livebild verzerrt/gestaucht**: Der Substream steht ab Werk oft auf 704 x 576 oder 640 x 480 (4:3), der Sensor liefert aber 16:9. Im Aktionsbereich *Gerät* auf „Substream 640 x 360“ klicken (stellt auch H.264 ein) oder in der Kamera unter *Video/Audio* eine 16:9-Auflösung wählen. Bietet die Kamera keine an, den Hauptstream (1920 x 1080) nutzen.
 - **Status „Anmeldung fehlgeschlagen“**: Benutzer/Passwort prüfen. Nach mehreren Fehlversuchen sperrt Hikvision die IP für einige Minuten.
 - **„Diese Einstellung wird von der Kamera-Firmware nicht unterstützt“** bzw. HTTP 400/403 im Meldungsfenster: Funktion fehlt in der Firmware oder dem Benutzer fehlen Rechte.
 - Das Debug-Fenster der Instanz zeigt jede ISAPI-Anfrage und -Antwort.
