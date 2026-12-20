@@ -117,6 +117,9 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyBoolean('CreateStream', true);
         $this->RegisterPropertyInteger('StreamChannel', 2);
         $this->RegisterPropertyInteger('RTSPPort', 554);
+        $this->RegisterPropertyBoolean('CreateLiveView', true);
+        $this->RegisterPropertyInteger('LiveViewInterval', 1000);
+        $this->RegisterPropertyString('LiveViewRatio', '16:9');
 
         // Events
         $this->RegisterPropertyBoolean('EnableEvents', false);
@@ -127,6 +130,7 @@ class HikvisionPTZ extends IPSModule
 
         $this->RegisterAttributeString('Presets', '[]');
         $this->RegisterAttributeString('EventTimes', '{}');
+        $this->RegisterAttributeString('LiveToken', '');
 
         $this->RegisterTimer('Update', 0, 'HIKPTZ_UpdateStatus($_IPS[\'TARGET\']);');
         $this->RegisterTimer('Snapshot', 0, 'HIKPTZ_UpdateSnapshot($_IPS[\'TARGET\']);');
@@ -166,7 +170,7 @@ class HikvisionPTZ extends IPSModule
 
         $this->MaintainMedia();
 
-        if ($this->ReadPropertyBoolean('EnableEvents')) {
+        if ($this->ReadPropertyBoolean('EnableEvents') || $this->ReadPropertyBoolean('CreateLiveView')) {
             $this->RegisterHook($this->HookPath());
         } else {
             $this->UnregisterHook($this->HookPath());
@@ -176,6 +180,8 @@ class HikvisionPTZ extends IPSModule
         if ($speed <= 0) {
             $this->SetValue('Speed', $this->ReadPropertyInteger('DefaultSpeed'));
         }
+
+        $this->UpdateLiveView();
 
         $this->SetTimerInterval('Update', max(0, $this->ReadPropertyInteger('UpdateInterval')) * 1000);
         $this->SetTimerInterval('Snapshot', $this->ReadPropertyBoolean('CreateSnapshot') ? max(0, $this->ReadPropertyInteger('SnapshotInterval')) * 1000 : 0);
@@ -870,6 +876,12 @@ class HikvisionPTZ extends IPSModule
 
     protected function ProcessHookData()
     {
+        $uri = (string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+        if (substr($uri, -9) === '/snapshot') {
+            $this->ServeSnapshot();
+            return;
+        }
+
         if ($this->ReadPropertyBoolean('CheckEventSource')) {
             $remote = $_SERVER['REMOTE_ADDR'] ?? '';
             $camera = gethostbyname($this->ReadPropertyString('Host'));
@@ -910,6 +922,69 @@ class HikvisionPTZ extends IPSModule
             $this->HandleEvent($type, $state, $description);
         }
         echo 'OK';
+    }
+
+    /** Delivers the current camera picture through the WebHook (used by the live view). */
+    private function ServeSnapshot(): void
+    {
+        $token = $this->ReadAttributeString('LiveToken');
+        if (!$this->ReadPropertyBoolean('CreateLiveView') || $token === '' || !hash_equals($token, (string) ($_GET['token'] ?? ''))) {
+            http_response_code(403);
+            echo 'Forbidden';
+            return;
+        }
+        $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()), true);
+        if ($data === false) {
+            http_response_code(503);
+            echo 'Camera not reachable';
+            return;
+        }
+        header('Content-Type: image/jpeg');
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        echo $data;
+    }
+
+    /** Writes the HTML box of the live view: picture in the correct aspect ratio, refreshed continuously. */
+    public function UpdateLiveView(): void
+    {
+        if (!$this->ReadPropertyBoolean('CreateLiveView') || !@$this->GetIDForIdent('LiveView')) {
+            return;
+        }
+        $token = $this->ReadAttributeString('LiveToken');
+        if ($token === '') {
+            $token = bin2hex(random_bytes(16));
+            $this->WriteAttributeString('LiveToken', $token);
+        }
+        $ratio = str_replace(':', ' / ', preg_match('/^\d+:\d+$/', $this->ReadPropertyString('LiveViewRatio')) ? $this->ReadPropertyString('LiveViewRatio') : '16:9');
+        $url = $this->HookPath() . '/snapshot?token=' . $token;
+        $interval = max(200, $this->ReadPropertyInteger('LiveViewInterval'));
+        $id = 'hikptz' . $this->InstanceID;
+        $html = <<<HTML
+<div style="width:100%;height:100%;min-height:150px;container-type:size;display:flex;align-items:center;justify-content:center;background:#000;overflow:hidden;">
+<img id="{$id}" src="{$url}&t=0" style="width:min(100cqw, calc(100cqh * {$ratio}));height:auto;aspect-ratio:{$ratio};object-fit:fill;display:block;" alt="">
+</div>
+<script>
+(function () {
+    var img = document.getElementById('{$id}');
+    if (!img || img.dataset.running) { return; }
+    img.dataset.running = '1';
+    var busy = false;
+    function next() {
+        if (!document.body.contains(img)) { return; }
+        if (busy || document.hidden) { setTimeout(next, {$interval}); return; }
+        busy = true;
+        var pre = new Image();
+        pre.onload = function () { img.src = pre.src; busy = false; setTimeout(next, {$interval}); };
+        pre.onerror = function () { busy = false; setTimeout(next, 3000); };
+        pre.src = '{$url}&t=' + Date.now();
+    }
+    setTimeout(next, {$interval});
+})();
+</script>
+HTML;
+        if ($this->GetValue('LiveView') !== $html) {
+            $this->SetValue('LiveView', $html);
+        }
     }
 
     private function HandleEvent(string $type, string $state, string $description): void
@@ -1069,6 +1144,7 @@ class HikvisionPTZ extends IPSModule
         $this->MaintainVariable('Azimuth', $this->Translate('Azimuth'), VARIABLETYPE_FLOAT, 'HIKPTZ.Azimuth', 30, true);
         $this->MaintainVariable('Elevation', $this->Translate('Elevation'), VARIABLETYPE_FLOAT, 'HIKPTZ.Elevation', 31, true);
         $this->MaintainVariable('ZoomFactor', $this->Translate('Zoom factor'), VARIABLETYPE_FLOAT, 'HIKPTZ.ZoomFactor', 32, true);
+        $this->MaintainVariable('LiveView', $this->Translate('Live view'), VARIABLETYPE_STRING, '~HTMLBox', 4, $this->ReadPropertyBoolean('CreateLiveView'));
         $this->MaintainVariable('Snapshot', $this->Translate('Snapshot'), VARIABLETYPE_INTEGER, 'HIKPTZ.Snapshot', 33, $this->ReadPropertyBoolean('CreateSnapshot'));
 
         foreach (['Move', 'Speed', 'Zoom', 'Focus', 'Iris', 'Preset', 'Home', 'Patrol', 'Pattern', 'Azimuth', 'Elevation', 'ZoomFactor'] as $ident) {

@@ -114,6 +114,39 @@
             "items": [
                 {
                     "type": "CheckBox",
+                    "name": "CreateLiveView",
+                    "caption": "Create live view (HTML box with correct aspect ratio)"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "LiveViewInterval",
+                            "caption": "Live view refresh interval",
+                            "suffix": "ms",
+                            "minimum": 200,
+                            "maximum": 10000
+                        },
+                        {
+                            "type": "Select",
+                            "name": "LiveViewRatio",
+                            "caption": "Aspect ratio",
+                            "options": [
+                                {
+                                    "caption": "16:9",
+                                    "value": "16:9"
+                                },
+                                {
+                                    "caption": "4:3",
+                                    "value": "4:3"
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "CheckBox",
                     "name": "CreateSnapshot",
                     "caption": "Create snapshot image"
                 },

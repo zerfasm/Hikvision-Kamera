@@ -151,7 +151,11 @@
             "The camera rejected the resolution. See the message log for details.": "Die Kamera hat die Auflösung abgelehnt. Details stehen im Meldungsfenster.",
             "Distorted live image? Set the stream to a 16:9 resolution with H.264:": "Livebild verzerrt? Stream auf eine 16:9-Auflösung mit H.264 stellen:",
             "Sub stream 640 x 360": "Substream 640 x 360",
-            "Main stream 1920 x 1080": "Hauptstream 1920 x 1080"
+            "Main stream 1920 x 1080": "Hauptstream 1920 x 1080",
+            "Live view": "Live-Ansicht",
+            "Create live view (HTML box with correct aspect ratio)": "Live-Ansicht anlegen (HTML-Box mit korrektem Seitenverhältnis)",
+            "Live view refresh interval": "Aktualisierung Live-Ansicht",
+            "Aspect ratio": "Seitenverhältnis"
         }
     }
 }

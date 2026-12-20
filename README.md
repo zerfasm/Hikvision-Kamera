@@ -15,7 +15,7 @@ Entwickelt für die **DS-2DE4A220IW-DE** (2 MP, 20-fach Zoom, IR, Mini-PTZ), fun
 | Bild | Helligkeit, Kontrast, Sättigung, Schärfe, Tag/Nacht (Auto/Tag/Nacht/Zeitplan) inkl. Empfindlichkeit, IR-Licht, WDR + Stufe, BLC, HLC + Stufe, 3D-DNR + Stufe, Entnebelung, Bild spiegeln/drehen |
 | Erkennung | Ein/Aus für Bewegung, Linienüberschreitung, Einbruch, Bereichseintritt, Bereichsaustritt, Sabotage |
 | Ereignisse | Empfang per WebHook (Alarmserver der Kamera), Variablen für Bewegung, Linie, Einbruch, Bereich betreten/verlassen, Sabotage, Szenenwechsel, letztes Ereignis + Zeitpunkt, automatisches Zurücksetzen |
-| Medien | Schnappschuss-Bild (auf Anforderung oder zyklisch), RTSP-Livestream (Haupt-/Sub-/Drittstream) |
+| Medien | Live-Ansicht als HTML-Box mit festem 16:9-Seitenverhältnis, Schnappschuss-Bild (auf Anforderung oder zyklisch), RTSP-Livestream (Haupt-/Sub-/Drittstream) |
 | Gerät | Verbindungstest, Modell/Firmware, Online-Status, Neustart |
 
 Einstellungen, die die Firmware nicht anbietet, werden beim Einlesen automatisch ausgeblendet.
@@ -88,6 +88,10 @@ Beispiel: Nachts Nachtmodus erzwingen, morgens zurück auf Automatik
 ```php
 HIKPTZ_SetImageSetting(12345, 'DayNight', 2);   // 0 Auto, 1 Tag, 2 Nacht, 3 Zeitplan
 ```
+
+## Live-Ansicht (unverzerrt)
+Die Variable **„Live-Ansicht“** (HTML-Box) zeigt das Kamerabild immer im eingestellten Seitenverhältnis (Standard 16:9), egal wie groß die Kachel ist. Das Bild wird über den WebHook der Instanz geladen und standardmäßig jede Sekunde erneuert (einstellbar ab 200 ms). Der Zugriff ist durch ein zufälliges Token geschützt, die Zugangsdaten der Kamera gelangen nicht in den Browser.
+Das Medienobjekt „Livestream“ (RTSP) bleibt zusätzlich erhalten. Die Visualisierung zieht es aber auf die Kachelgröße, deshalb ist es nur in einer Kachel mit passendem Format unverzerrt.
 
 ## Fehlersuche
 - **Livebild verzerrt/gestaucht**: Der Substream steht ab Werk oft auf 704 x 576 oder 640 x 480 (4:3), der Sensor liefert aber 16:9. Im Aktionsbereich *Gerät* auf „Substream 640 x 360“ klicken (stellt auch H.264 ein) oder in der Kamera unter *Video/Audio* eine 16:9-Auflösung wählen. Bietet die Kamera keine an, den Hauptstream (1920 x 1080) nutzen.
