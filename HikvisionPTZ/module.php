@@ -82,8 +82,21 @@ class HikvisionPTZ extends IPSModule
         'NoiseReduceSpatial'  => ['noiseReduce', 'NoiseReduce/AdvancedMode/FrameNoiseReduceLevel', 'int', null],
         'NoiseReduceTemporal' => ['noiseReduce', 'NoiseReduce/AdvancedMode/InterFrameNoiseReduceLevel', 'int', null],
         'Defog'               => ['dehaze', 'Dehaze/DehazeMode', 'enum', [0 => 'close', 1 => 'open', 2 => 'auto']],
-        'SupplementLight'     => ['supplementLight', 'SupplementLight/supplementLightMode', 'enum', [0 => 'close', 1 => 'irLight']]
+        'SupplementLight'     => ['supplementLight', 'SupplementLight/supplementLightMode', 'enum', [0 => 'close', 1 => 'irLight']],
+        'IrBrightnessLimit'   => ['IrLight', 'IrLight/brightnessLimit', 'int', null],
+        'PowerLineFrequency'  => ['powerLineFrequency', 'powerLineFrequency/powerLineFrequencyMode', 'enum', [0 => '50hz', 1 => '60hz']],
+        'ExposureMode'        => ['exposure', 'Exposure/ExposureType', 'enum', [0 => 'auto', 1 => 'IrisFirst', 2 => 'ShutterFirst', 3 => 'manual']],
+        'ShutterLimit'        => ['shutter', 'Shutter/maxShutterLevelLimit', 'enum', self::SHUTTER_VALUES],
+        'WhiteBalance'        => ['whiteBalance', 'WhiteBalance/WhiteBalanceStyle', 'enum', [0 => 'auto', 1 => 'autotrace', 2 => 'manual', 3 => 'outdoor', 4 => 'indoor', 5 => 'daylightLamp', 6 => 'sodiumlight']],
+        'WhiteBalanceRed'     => ['whiteBalance', 'WhiteBalance/WhiteBalanceRed', 'int', null],
+        'WhiteBalanceBlue'    => ['whiteBalance', 'WhiteBalance/WhiteBalanceBlue', 'int', null],
+        'EIS'                 => ['EIS', 'EIS/enabled', 'bool', null],
+        'DSS'                 => ['DSS', 'DSS/enabled', 'bool', null],
+        'DSSLevel'            => ['DSS', 'DSS/DSSLevel', 'enum', [0 => '*2', 1 => '*3', 2 => '*4', 3 => '*6', 4 => '*8']],
+        'FocusMode'           => ['focusConfiguration', 'FocusConfiguration/focusStyle', 'enum', [0 => 'AUTO', 1 => 'SEMIAUTOMATIC', 2 => 'MANUAL']]
     ];
+
+    private const SHUTTER_VALUES = [0 => '1/30', 1 => '1/60', 2 => '1/90', 3 => '1/100', 4 => '1/125', 5 => '1/180', 6 => '1/195', 7 => '1/215', 8 => '1/230', 9 => '1/250', 10 => '1/350', 11 => '1/500', 12 => '1/725', 13 => '1/1000', 14 => '1/1500', 15 => '1/2000', 16 => '1/3000', 17 => '1/4000', 18 => '1/6000', 19 => '1/10000', 20 => '1/30000'];
 
     private const BLC_MODES = [1 => 'UP', 2 => 'DOWN', 3 => 'LEFT', 4 => 'RIGHT', 5 => 'CENTER', 6 => 'AUTO'];
     private const FLIP_STYLES = [1 => 'LEFTRIGHT', 2 => 'UPDOWN', 3 => 'CENTER'];
@@ -679,6 +692,13 @@ class HikvisionPTZ extends IPSModule
         if ($visible('HLC')) {
             $this->SetHiddenIfExists('HLCLevel', !$this->GetValue('HLC'));
         }
+        if ($visible('WhiteBalance')) {
+            $this->SetHiddenIfExists('WhiteBalanceRed', $this->GetValue('WhiteBalance') !== 2);
+            $this->SetHiddenIfExists('WhiteBalanceBlue', $this->GetValue('WhiteBalance') !== 2);
+        }
+        if ($visible('DSS')) {
+            $this->SetHiddenIfExists('DSSLevel', !$this->GetValue('DSS'));
+        }
         if ($visible('DayNight')) {
             $this->SetHiddenIfExists('DayNightSensitivity', $this->GetValue('DayNight') !== 0);
         }
@@ -757,7 +777,13 @@ class HikvisionPTZ extends IPSModule
             $values[self::IMAGE_SETTINGS[$companion][1]] = (string) ($level > 0 ? $level : 50);
         }
 
-        $ok = $this->ModifyResource(sprintf('/ISAPI/Image/channels/%d/%s', $this->Channel(), $sub), $values, true);
+        // Not every firmware offers every sub resource; then the complete image configuration is changed
+        $path = sprintf('/ISAPI/Image/channels/%d/%s', $this->Channel(), $sub);
+        if ($this->Get($path, true) === false) {
+            $this->SendDebug('Image', 'Sub resource not available, using complete image configuration: ' . $path, 0);
+            $path = sprintf('/ISAPI/Image/channels/%d', $this->Channel());
+        }
+        $ok = $this->ModifyResource($path, $values, true);
         if ($ok) {
             $isBool = isset(self::IMAGE_SETTINGS[$Ident]) && self::IMAGE_SETTINGS[$Ident][2] === 'bool';
             $this->SetValue($Ident, $isBool ? ($Value !== 0) : $Value);
@@ -1240,7 +1266,18 @@ HTML;
             'NoiseReduceSpatial'  => ['Noise reduction spatial level', VARIABLETYPE_INTEGER, '~Intensity.100', 53],
             'NoiseReduceTemporal' => ['Noise reduction temporal level', VARIABLETYPE_INTEGER, '~Intensity.100', 53],
             'Defog'               => ['Defog', VARIABLETYPE_INTEGER, 'HIKPTZ.OffOnAuto', 54],
-            'ImageFlip'           => ['Image flip', VARIABLETYPE_INTEGER, 'HIKPTZ.Flip', 55]
+            'ImageFlip'           => ['Image flip', VARIABLETYPE_INTEGER, 'HIKPTZ.Flip', 55],
+            'IrBrightnessLimit'   => ['IR brightness limit', VARIABLETYPE_INTEGER, '~Intensity.100', 46],
+            'PowerLineFrequency'  => ['Power line frequency', VARIABLETYPE_INTEGER, 'HIKPTZ.PowerLine', 56],
+            'ExposureMode'        => ['Exposure mode', VARIABLETYPE_INTEGER, 'HIKPTZ.Exposure', 57],
+            'ShutterLimit'        => ['Slowest shutter (shutter limit)', VARIABLETYPE_INTEGER, 'HIKPTZ.Shutter', 58],
+            'WhiteBalance'        => ['White balance', VARIABLETYPE_INTEGER, 'HIKPTZ.WhiteBalance', 59],
+            'WhiteBalanceRed'     => ['White balance red', VARIABLETYPE_INTEGER, 'HIKPTZ.Level255', 59],
+            'WhiteBalanceBlue'    => ['White balance blue', VARIABLETYPE_INTEGER, 'HIKPTZ.Level255', 59],
+            'EIS'                 => ['Image stabilization (EIS)', VARIABLETYPE_BOOLEAN, '~Switch', 59],
+            'DSS'                 => ['Slow shutter (DSS)', VARIABLETYPE_BOOLEAN, '~Switch', 59],
+            'DSSLevel'            => ['Slow shutter level', VARIABLETYPE_INTEGER, 'HIKPTZ.DSS', 59],
+            'FocusMode'           => ['Focus mode', VARIABLETYPE_INTEGER, 'HIKPTZ.FocusMode', 59]
         ];
         foreach ($imageVars as $ident => [$name, $type, $profile, $pos]) {
             $this->MaintainVariable($ident, $this->Translate($name), $type, $profile, $pos, $image);
@@ -1378,6 +1415,29 @@ HTML;
         ]);
         $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Flip', 'Repeat', '', '', 0, 3, 0, [
             [0, $this->Translate('Off'), '', -1], [1, $this->Translate('Left/Right'), '', -1], [2, $this->Translate('Up/Down'), '', -1], [3, $this->Translate('Center (180°)'), '', -1]
+        ]);
+
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.PowerLine', 'Electricity', '', '', 0, 1, 0, [
+            [0, '50 Hz', '', -1], [1, '60 Hz', '', -1]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Exposure', 'Sun', '', '', 0, 3, 0, [
+            [0, $this->Translate('Auto'), '', -1], [1, $this->Translate('Iris priority'), '', -1], [2, $this->Translate('Shutter priority'), '', -1], [3, $this->Translate('Manual'), '', -1]
+        ]);
+        $shutter = [];
+        foreach (self::SHUTTER_VALUES as $index => $value) {
+            $shutter[] = [$index, $value . ' s', '', -1];
+        }
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Shutter', 'Clock', '', '', 0, count(self::SHUTTER_VALUES) - 1, 0, $shutter);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.WhiteBalance', 'Bulb', '', '', 0, 6, 0, [
+            [0, $this->Translate('Auto'), '', -1], [1, $this->Translate('Auto tracking'), '', -1], [2, $this->Translate('Manual'), '', -1], [3, $this->Translate('Outdoor'), '', -1],
+            [4, $this->Translate('Indoor'), '', -1], [5, $this->Translate('Fluorescent lamp'), '', -1], [6, $this->Translate('Sodium lamp'), '', -1]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Level255', 'Intensity', '', '', 0, 255, 1, []);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.DSS', 'Clock', '', '', 0, 4, 0, [
+            [0, '×2', '', -1], [1, '×3', '', -1], [2, '×4', '', -1], [3, '×6', '', -1], [4, '×8', '', -1]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.FocusMode', 'Eyes', '', '', 0, 2, 0, [
+            [0, $this->Translate('Auto'), '', -1], [1, $this->Translate('Semi-automatic'), '', -1], [2, $this->Translate('Manual'), '', -1]
         ]);
 
         if (!IPS_VariableProfileExists($this->PresetProfile())) {

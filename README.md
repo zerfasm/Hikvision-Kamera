@@ -12,7 +12,7 @@ Entwickelt für die **DS-2DE4A220IW-DE** (2 MP, 20-fach Zoom, IR, Mini-PTZ), fun
 | PTZ | Schwenken/Neigen in 8 Richtungen, Zoom, Geschwindigkeit, Fokus nah/fern, Autofokus (One-Push), Blende, Dauerfahrt oder Schrittmodus |
 | Positionen | Presets einlesen, anfahren, speichern, löschen (Profil wird aus der Kamera erzeugt), Grundstellung, Patrouillen 1–8, Muster 1–4 |
 | Absolut | Schwenkwinkel, Neigewinkel und Zoomfaktor lesen und direkt setzen, 3D-Positionierung per Skript |
-| Bild | Helligkeit, Kontrast, Sättigung, Schärfe, Tag/Nacht (Auto/Tag/Nacht/Zeitplan) inkl. Empfindlichkeit, IR-Licht, WDR + Stufe, BLC, HLC + Stufe, 3D-DNR + Stufe, Entnebelung, Bild spiegeln/drehen |
+| Bild | Helligkeit, Kontrast, Sättigung, Schärfe, Tag/Nacht (Auto/Tag/Nacht/Zeitplan) inkl. Empfindlichkeit, IR-Licht bzw. IR-Helligkeitsgrenze, Netzfrequenz, Belichtungsmodus, Shutter-Limit, Weißabgleich, EIS, DSS, Fokusmodus, WDR + Stufe, BLC, HLC + Stufe, 3D-DNR + Stufe, Entnebelung, Bild spiegeln/drehen |
 | Erkennung | Ein/Aus für Bewegung, Linienüberschreitung, Einbruch, Bereichseintritt, Bereichsaustritt, Sabotage |
 | Ereignisse | Empfang per WebHook (Alarmserver der Kamera), Variablen für Bewegung, Linie, Einbruch, Bereich betreten/verlassen, Sabotage, Szenenwechsel, letztes Ereignis + Zeitpunkt, automatisches Zurücksetzen |
 | Medien | Live-Ansicht als HTML-Box mit festem 16:9-Seitenverhältnis, Schnappschuss-Bild (auf Anforderung oder zyklisch), RTSP-Livestream (Haupt-/Sub-/Drittstream) |
