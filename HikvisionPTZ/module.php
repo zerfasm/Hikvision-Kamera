@@ -684,6 +684,30 @@ class HikvisionPTZ extends IPSModule
         }
     }
 
+    /** Diagnostics: shows the raw image configuration of the camera (to find unsupported or differently named settings). */
+    public function ShowImageXML(): void
+    {
+        $out = [];
+        foreach (['', '/supplementLight', '/capabilities'] as $suffix) {
+            $path = sprintf('/ISAPI/Image/channels/%d%s', $this->Channel(), $suffix);
+            $body = $this->Get($path, true);
+            if ($body === false) {
+                $out[] = '### ' . $path . "\n" . $this->Translate('not supported');
+                continue;
+            }
+            $doc = $this->Dom($body);
+            if ($doc !== null) {
+                $doc->preserveWhiteSpace = false;
+                $doc->formatOutput = true;
+                $doc->loadXML($doc->saveXML());
+                $body = $doc->saveXML($doc->documentElement);
+            }
+            $out[] = '### ' . $path . "\n" . $body;
+            $this->SendDebug('ImageXML', $path . ' ' . $body, 0);
+        }
+        echo substr(implode("\n\n", $out), 0, 20000);
+    }
+
     /** Sets an image setting by its variable ident (e.g. 'Brightness', 'DayNight', 'BLC'). */
     public function SetImageSetting(string $Ident, int $Value): bool
     {

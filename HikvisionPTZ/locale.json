@@ -157,7 +157,8 @@
             "Live view refresh interval": "Aktualisierung Live-Ansicht",
             "Aspect ratio": "Seitenverhältnis",
             "Noise reduction spatial level": "Rauschunterdrückung räumlich",
-            "Noise reduction temporal level": "Rauschunterdrückung zeitlich"
+            "Noise reduction temporal level": "Rauschunterdrückung zeitlich",
+            "Show raw image configuration (support)": "Bild-Rohdaten der Kamera anzeigen (Support)"
         }
     }
 }

@@ -409,6 +409,11 @@
                     "caption": "Reboot camera",
                     "confirm": "Really reboot the camera?",
                     "onClick": "echo HIKPTZ_Reboot($id) ? 'OK' : 'Error';"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Show raw image configuration (support)",
+                    "onClick": "HIKPTZ_ShowImageXML($id);"
                 }
             ]
         }
