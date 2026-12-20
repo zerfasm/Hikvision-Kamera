@@ -180,7 +180,8 @@
             "Indoor": "Innen",
             "Fluorescent lamp": "Leuchtstofflampe",
             "Sodium lamp": "Natriumdampflampe",
-            "Semi-automatic": "Halbautomatisch"
+            "Semi-automatic": "Halbautomatisch",
+            "The camera rejected the setting %s.": "Die Kamera hat die Einstellung %s abgelehnt."
         }
     }
 }

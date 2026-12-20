@@ -783,7 +783,14 @@ class HikvisionPTZ extends IPSModule
             $this->SendDebug('Image', 'Sub resource not available, using complete image configuration: ' . $path, 0);
             $path = sprintf('/ISAPI/Image/channels/%d', $this->Channel());
         }
-        $ok = $this->ModifyResource($path, $values, true);
+        $ok = $this->ModifyResource($path, $values, true, true);
+        $full = sprintf('/ISAPI/Image/channels/%d', $this->Channel());
+        if (!$ok && $path !== $full) {
+            $this->SendDebug('Image', 'Sub resource rejected the change, trying complete image configuration', 0);
+            $ok = $this->ModifyResource($full, $values, true);
+        } elseif (!$ok) {
+            $this->LogMessage(sprintf($this->Translate('The camera rejected the setting %s.'), $Ident), KL_WARNING);
+        }
         if ($ok) {
             $isBool = isset(self::IMAGE_SETTINGS[$Ident]) && self::IMAGE_SETTINGS[$Ident][2] === 'bool';
             $this->SetValue($Ident, $isBool ? ($Value !== 0) : $Value);
@@ -1528,6 +1535,23 @@ HTML;
         if ($body === false) {
             return false;
         }
+        // 1st choice: change only the element values in the original document text, so the
+        // camera gets back exactly what it sent (Hikvision rejects re-serialized XML on some firmware)
+        $raw = $body;
+        $allReplaced = true;
+        foreach ($values as $xpath => $value) {
+            $replaced = $this->RawReplace($raw, explode('/', $xpath), htmlspecialchars((string) $value, ENT_XML1));
+            if ($replaced === null) {
+                $allReplaced = false;
+                break;
+            }
+            $raw = $replaced;
+        }
+        if ($allReplaced && count($values) > 0) {
+            return $this->Put($path, $raw, $quiet) !== false;
+        }
+
+        // 2nd choice: DOM, needed when elements have to be created
         $doc = $this->Dom($body);
         if ($doc === null) {
             return false;
@@ -1551,7 +1575,30 @@ HTML;
             }
             return false;
         }
-        return $this->Put($path, $doc->saveXML(), $quiet) !== false;
+        $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . $doc->saveXML($doc->documentElement, LIBXML_NOEMPTYTAG);
+        return $this->Put($path, $xml, $quiet) !== false;
+    }
+
+    /** Replaces the text of the element at $parts (e.g. ['WDR', 'mode']) in raw XML; null if not found. */
+    private function RawReplace(string $xml, array $parts, string $value): ?string
+    {
+        $name = preg_quote(array_shift($parts), '/');
+        if (count($parts) === 0) {
+            $pattern = '/(<' . $name . '(?:\s[^>]*)?>)[^<]*(<\/' . $name . '>)/';
+            if (!preg_match($pattern, $xml, $m, PREG_OFFSET_CAPTURE)) {
+                return null;
+            }
+            $start = $m[0][1];
+            return substr($xml, 0, $start) . $m[1][0] . $value . $m[2][0] . substr($xml, $start + strlen($m[0][0]));
+        }
+        if (!preg_match('/(<' . $name . '(?:\s[^>]*)?>)(.*?)(<\/' . $name . '>)/s', $xml, $m, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+        $inner = $this->RawReplace($m[2][0], $parts, $value);
+        if ($inner === null) {
+            return null;
+        }
+        return substr($xml, 0, $m[2][1]) . $inner . substr($xml, $m[2][1] + strlen($m[2][0]));
     }
 
     /** Creates a missing element (and missing parent elements) below the first existing ancestor. */
