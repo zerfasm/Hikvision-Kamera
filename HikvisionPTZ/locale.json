@@ -155,7 +155,9 @@
             "Live view": "Live-Ansicht",
             "Create live view (HTML box with correct aspect ratio)": "Live-Ansicht anlegen (HTML-Box mit korrektem Seitenverhältnis)",
             "Live view refresh interval": "Aktualisierung Live-Ansicht",
-            "Aspect ratio": "Seitenverhältnis"
+            "Aspect ratio": "Seitenverhältnis",
+            "Noise reduction spatial level": "Rauschunterdrückung räumlich",
+            "Noise reduction temporal level": "Rauschunterdrückung zeitlich"
         }
     }
 }

@@ -79,6 +79,8 @@ class HikvisionPTZ extends IPSModule
         'HLCLevel'            => ['HLC', 'HLC/HLCLevel', 'int', null],
         'NoiseReduce'         => ['noiseReduce', 'NoiseReduce/mode', 'enum', [0 => 'close', 1 => 'general', 2 => 'advanced']],
         'NoiseReduceLevel'    => ['noiseReduce', 'NoiseReduce/GeneralMode/generalLevel', 'int', null],
+        'NoiseReduceSpatial'  => ['noiseReduce', 'NoiseReduce/AdvancedMode/FrameNoiseReduceLevel', 'int', null],
+        'NoiseReduceTemporal' => ['noiseReduce', 'NoiseReduce/AdvancedMode/InterFrameNoiseReduceLevel', 'int', null],
         'Defog'               => ['dehaze', 'Dehaze/DehazeMode', 'enum', [0 => 'close', 1 => 'open', 2 => 'auto']],
         'SupplementLight'     => ['supplementLight', 'SupplementLight/supplementLightMode', 'enum', [0 => 'close', 1 => 'irLight']]
     ];
@@ -650,7 +652,36 @@ class HikvisionPTZ extends IPSModule
             $key = array_search($style, self::FLIP_STYLES, true);
             $this->SetValue('ImageFlip', strtolower($flipEnabled) === 'true' ? ($key !== false ? $key : 3) : 0);
         }
+
+        $this->UpdateDependentVisibility();
         return true;
+    }
+
+    /** Shows level variables only where the selected mode uses them (like the camera's web interface). */
+    private function UpdateDependentVisibility(): void
+    {
+        if (!@$this->GetIDForIdent('NoiseReduce')) {
+            return;
+        }
+        $visible = function (string $ident): bool {
+            $id = @$this->GetIDForIdent($ident);
+            return $id !== false && !IPS_GetObject($id)['ObjectIsHidden'];
+        };
+        if ($visible('NoiseReduce')) {
+            $mode = $this->GetValue('NoiseReduce');
+            $this->SetHiddenIfExists('NoiseReduceLevel', $mode !== 1);
+            $this->SetHiddenIfExists('NoiseReduceSpatial', $mode !== 2);
+            $this->SetHiddenIfExists('NoiseReduceTemporal', $mode !== 2);
+        }
+        if ($visible('WDR')) {
+            $this->SetHiddenIfExists('WDRLevel', $this->GetValue('WDR') !== 1);
+        }
+        if ($visible('HLC')) {
+            $this->SetHiddenIfExists('HLCLevel', !$this->GetValue('HLC'));
+        }
+        if ($visible('DayNight')) {
+            $this->SetHiddenIfExists('DayNightSensitivity', $this->GetValue('DayNight') !== 0);
+        }
     }
 
     /** Sets an image setting by its variable ident (e.g. 'Brightness', 'DayNight', 'BLC'). */
@@ -691,10 +722,22 @@ class HikvisionPTZ extends IPSModule
             return false;
         }
 
-        $ok = $this->ModifyResource(sprintf('/ISAPI/Image/channels/%d/%s', $this->Channel(), $sub), $values);
+        // The camera expects the level of the selected mode together with the mode
+        $companions = [
+            'NoiseReduce' => [1 => ['NoiseReduceLevel'], 2 => ['NoiseReduceSpatial', 'NoiseReduceTemporal']],
+            'WDR'         => [1 => ['WDRLevel']],
+            'HLC'         => [1 => ['HLCLevel']]
+        ];
+        foreach ($companions[$Ident][$Value] ?? [] as $companion) {
+            $level = (int) $this->GetValue($companion);
+            $values[self::IMAGE_SETTINGS[$companion][1]] = (string) ($level > 0 ? $level : 50);
+        }
+
+        $ok = $this->ModifyResource(sprintf('/ISAPI/Image/channels/%d/%s', $this->Channel(), $sub), $values, true);
         if ($ok) {
             $isBool = isset(self::IMAGE_SETTINGS[$Ident]) && self::IMAGE_SETTINGS[$Ident][2] === 'bool';
             $this->SetValue($Ident, $isBool ? ($Value !== 0) : $Value);
+            $this->UpdateDependentVisibility();
         }
         return $ok;
     }
@@ -1170,6 +1213,8 @@ HTML;
             'HLCLevel'            => ['HLC level', VARIABLETYPE_INTEGER, '~Intensity.100', 51],
             'NoiseReduce'         => ['Noise reduction (3D DNR)', VARIABLETYPE_INTEGER, 'HIKPTZ.DNR', 52],
             'NoiseReduceLevel'    => ['Noise reduction level', VARIABLETYPE_INTEGER, '~Intensity.100', 53],
+            'NoiseReduceSpatial'  => ['Noise reduction spatial level', VARIABLETYPE_INTEGER, '~Intensity.100', 53],
+            'NoiseReduceTemporal' => ['Noise reduction temporal level', VARIABLETYPE_INTEGER, '~Intensity.100', 53],
             'Defog'               => ['Defog', VARIABLETYPE_INTEGER, 'HIKPTZ.OffOnAuto', 54],
             'ImageFlip'           => ['Image flip', VARIABLETYPE_INTEGER, 'HIKPTZ.Flip', 55]
         ];
@@ -1410,14 +1455,8 @@ HTML;
             if ($nodes->length > 0) {
                 $nodes->item(0)->textContent = (string) $value;
                 $changed++;
-            } elseif ($createMissing) {
-                $parts = explode('/', $xpath);
-                $leaf = array_pop($parts);
-                $parent = $xp->query($this->LocalPath(implode('/', $parts)));
-                if ($parent->length > 0) {
-                    $parent->item(0)->appendChild($doc->createElementNS($doc->documentElement->namespaceURI, $leaf, htmlspecialchars((string) $value, ENT_XML1)));
-                    $changed++;
-                }
+            } elseif ($createMissing && $this->CreateElementPath($doc, $xp, $xpath, (string) $value)) {
+                $changed++;
             } else {
                 $this->SendDebug('ModifyResource', 'Element not found: ' . $xpath, 0);
             }
@@ -1429,6 +1468,28 @@ HTML;
             return false;
         }
         return $this->Put($path, $doc->saveXML(), $quiet) !== false;
+    }
+
+    /** Creates a missing element (and missing parent elements) below the first existing ancestor. */
+    private function CreateElementPath(DOMDocument $doc, DOMXPath $xp, string $xpath, string $value): bool
+    {
+        $parts = explode('/', $xpath);
+        $ns = $doc->documentElement->namespaceURI;
+        // find the deepest existing ancestor
+        for ($depth = count($parts) - 1; $depth >= 1; $depth--) {
+            $found = $xp->query($this->LocalPath(implode('/', array_slice($parts, 0, $depth))));
+            if ($found->length > 0) {
+                $node = $found->item(0);
+                foreach (array_slice($parts, $depth, -1) as $name) {
+                    $node = $node->appendChild($doc->createElementNS($ns, $name));
+                }
+                $leaf = $doc->createElementNS($ns, end($parts));
+                $leaf->textContent = $value;
+                $node->appendChild($leaf);
+                return true;
+            }
+        }
+        return false;
     }
 
     private function Get(string $path, bool $quiet = false)

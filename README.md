@@ -20,6 +20,10 @@ Entwickelt für die **DS-2DE4A220IW-DE** (2 MP, 20-fach Zoom, IR, Mini-PTZ), fun
 
 Einstellungen, die die Firmware nicht anbietet, werden beim Einlesen automatisch ausgeblendet.
 
+Pegel erscheinen wie in der Weboberfläche der Kamera nur zum passenden Modus:
+- 3D-DNR **Normal** → „Stufe Rauschunterdrückung“; **Experte** → „Rauschunterdrückung räumlich“ und „Rauschunterdrückung zeitlich“
+- WDR **Ein** → „WDR-Stufe“; HLC **Ein** → „HLC-Stufe“; Tag/Nacht **Auto** → „Tag/Nacht-Empfindlichkeit“
+
 ## Installation
 
 1. Ordner `SymconHikvision` in das Modulverzeichnis kopieren (z. B. `/var/lib/symcon/modules/` bzw. `C:\ProgramData\Symcon\modules\`) **oder** über *Kern-Instanzen → Modules* ein Git-Repository mit diesem Inhalt hinzufügen.
