@@ -1,0 +1,1480 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Hikvision PTZ – IP-Symcon module
+ *
+ * @author Zerfasm
+ *
+ * Control and configuration of Hikvision PTZ cameras (developed for the
+ * DS-2DE4A220IW-DE) via the Hikvision ISAPI (HTTP/HTTPS, digest authentication).
+ *
+ * Features:
+ *  - Pan/tilt/zoom (continuous or step), speed, focus, iris, one-push focus
+ *  - Presets (read, go to, save, delete), home position, patrols, patterns
+ *  - Absolute positioning (azimuth/elevation/zoom) and 3D positioning
+ *  - Image settings (brightness, contrast, saturation, sharpness, day/night,
+ *    WDR, BLC, HLC, 3D DNR, defog, image flip, IR supplement light)
+ *  - Detection switches (motion, line crossing, intrusion, region entrance/exit)
+ *  - Event reception via WebHook (camera "notify surveillance center")
+ *  - Snapshot image and RTSP live stream as media objects
+ */
+class HikvisionPTZ extends IPSModule
+{
+    private const WEBHOOK_CONTROL_GUID = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
+    private const XMLNS = 'http://www.hikvision.com/ver20/XMLSchema';
+
+    // Move directions (profile HIKPTZ.Move)
+    private const DIRECTIONS = [
+        0 => [0, 0],    // stop
+        1 => [0, 1],    // up
+        2 => [0, -1],   // down
+        3 => [-1, 0],   // left
+        4 => [1, 0],    // right
+        5 => [-1, 1],   // up left
+        6 => [1, 1],    // up right
+        7 => [-1, -1],  // down left
+        8 => [1, -1]    // down right
+    ];
+
+    // Event types of the camera => variable ident
+    private const EVENT_MAP = [
+        'vmd'                 => 'EventMotion',
+        'linedetection'       => 'EventLineCrossing',
+        'fielddetection'      => 'EventIntrusion',
+        'regionentrance'      => 'EventRegionEntrance',
+        'regionexiting'       => 'EventRegionExiting',
+        'tamperdetection'     => 'EventTamper',
+        'shelteralarm'        => 'EventTamper',
+        'scenechangedetection'=> 'EventSceneChange'
+    ];
+
+    // Event triggers that get the linkage "notify surveillance center"
+    private const EVENT_TRIGGERS = [
+        'VMD-1', 'linedetection-1', 'fielddetection-1', 'regionEntrance-1', 'regionExiting-1', 'tamper-1', 'scenechangedetection-1'
+    ];
+
+    // Detection switches: ident => [ISAPI path (with %d for channel), XPath of the enabled element]
+    private const DETECTIONS = [
+        'DetectMotion'    => ['/ISAPI/System/Video/inputs/channels/%d/motionDetection', 'MotionDetection/enabled'],
+        'DetectLine'      => ['/ISAPI/Smart/LineDetection/%d', 'LineDetection/enabled'],
+        'DetectIntrusion' => ['/ISAPI/Smart/FieldDetection/%d', 'FieldDetection/enabled'],
+        'DetectEntrance'  => ['/ISAPI/Smart/regionEntrance/%d', 'RegionEntrance/enabled'],
+        'DetectExit'      => ['/ISAPI/Smart/regionExiting/%d', 'RegionExiting/enabled'],
+        'DetectTamper'    => ['/ISAPI/System/Video/inputs/channels/%d/tamperDetection', 'TamperDetection/enabled']
+    ];
+
+    // Simple image settings: ident => [sub resource, XPath, kind, enum map]
+    private const IMAGE_SETTINGS = [
+        'Brightness'          => ['color', 'Color/brightnessLevel', 'int', null],
+        'Contrast'            => ['color', 'Color/contrastLevel', 'int', null],
+        'Saturation'          => ['color', 'Color/saturationLevel', 'int', null],
+        'Sharpness'           => ['sharpness', 'Sharpness/SharpnessLevel', 'int', null],
+        'DayNight'            => ['IrcutFilter', 'IrcutFilter/IrcutFilterType', 'enum', [0 => 'auto', 1 => 'day', 2 => 'night', 3 => 'schedule']],
+        'DayNightSensitivity' => ['IrcutFilter', 'IrcutFilter/nightToDayFilterLevel', 'int', null],
+        'WDR'                 => ['WDR', 'WDR/mode', 'enum', [0 => 'close', 1 => 'open', 2 => 'auto']],
+        'WDRLevel'            => ['WDR', 'WDR/WDRLevel', 'int', null],
+        'HLC'                 => ['HLC', 'HLC/enabled', 'bool', null],
+        'HLCLevel'            => ['HLC', 'HLC/HLCLevel', 'int', null],
+        'NoiseReduce'         => ['noiseReduce', 'NoiseReduce/mode', 'enum', [0 => 'close', 1 => 'general', 2 => 'advanced']],
+        'NoiseReduceLevel'    => ['noiseReduce', 'NoiseReduce/GeneralMode/generalLevel', 'int', null],
+        'Defog'               => ['dehaze', 'Dehaze/DehazeMode', 'enum', [0 => 'close', 1 => 'open', 2 => 'auto']],
+        'SupplementLight'     => ['supplementLight', 'SupplementLight/supplementLightMode', 'enum', [0 => 'close', 1 => 'irLight']]
+    ];
+
+    private const BLC_MODES = [1 => 'UP', 2 => 'DOWN', 3 => 'LEFT', 4 => 'RIGHT', 5 => 'CENTER', 6 => 'AUTO'];
+    private const FLIP_STYLES = [1 => 'LEFTRIGHT', 2 => 'UPDOWN', 3 => 'CENTER'];
+
+    // ------------------------------------------------------------------
+    // Lifecycle
+    // ------------------------------------------------------------------
+
+    public function Create()
+    {
+        parent::Create();
+
+        // Connection
+        $this->RegisterPropertyString('Host', '');
+        $this->RegisterPropertyInteger('Port', 80);
+        $this->RegisterPropertyBoolean('UseHTTPS', false);
+        $this->RegisterPropertyBoolean('VerifySSL', false);
+        $this->RegisterPropertyString('Username', 'admin');
+        $this->RegisterPropertyString('Password', '');
+        $this->RegisterPropertyInteger('Channel', 1);
+        $this->RegisterPropertyInteger('Timeout', 5);
+
+        // Control
+        $this->RegisterPropertyInteger('DefaultSpeed', 50);
+        $this->RegisterPropertyInteger('StepDuration', 0);
+        $this->RegisterPropertyInteger('UpdateInterval', 10);
+        $this->RegisterPropertyBoolean('EnableImageSettings', true);
+        $this->RegisterPropertyBoolean('EnableDetectionSwitches', true);
+
+        // Media
+        $this->RegisterPropertyBoolean('CreateSnapshot', true);
+        $this->RegisterPropertyInteger('SnapshotInterval', 0);
+        $this->RegisterPropertyBoolean('CreateStream', true);
+        $this->RegisterPropertyInteger('StreamChannel', 2);
+        $this->RegisterPropertyInteger('RTSPPort', 554);
+
+        // Events
+        $this->RegisterPropertyBoolean('EnableEvents', false);
+        $this->RegisterPropertyString('SymconHost', '');
+        $this->RegisterPropertyInteger('SymconPort', 3777);
+        $this->RegisterPropertyInteger('EventResetTime', 10);
+        $this->RegisterPropertyBoolean('CheckEventSource', true);
+
+        $this->RegisterAttributeString('Presets', '[]');
+        $this->RegisterAttributeString('EventTimes', '{}');
+
+        $this->RegisterTimer('Update', 0, 'HIKPTZ_UpdateStatus($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('Snapshot', 0, 'HIKPTZ_UpdateSnapshot($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('EventReset', 0, 'HIKPTZ_ResetEvents($_IPS[\'TARGET\']);');
+    }
+
+    public function Destroy()
+    {
+        if (!IPS_InstanceExists($this->InstanceID)) {
+            $profile = $this->PresetProfile();
+            if (IPS_VariableProfileExists($profile)) {
+                IPS_DeleteVariableProfile($profile);
+            }
+        }
+        parent::Destroy();
+    }
+
+    public function ApplyChanges()
+    {
+        parent::ApplyChanges();
+
+        $this->RegisterMessage(0, IPS_KERNELSTARTED);
+
+        $this->CreateProfiles();
+        $this->MaintainVariables();
+
+        if (IPS_GetKernelRunlevel() !== KR_READY) {
+            return;
+        }
+
+        if ($this->ReadPropertyString('Host') === '') {
+            $this->SetTimerInterval('Update', 0);
+            $this->SetTimerInterval('Snapshot', 0);
+            $this->SetStatus(104);
+            return;
+        }
+
+        $this->MaintainMedia();
+
+        if ($this->ReadPropertyBoolean('EnableEvents')) {
+            $this->RegisterHook($this->HookPath());
+        } else {
+            $this->UnregisterHook($this->HookPath());
+        }
+
+        $speed = $this->GetValue('Speed');
+        if ($speed <= 0) {
+            $this->SetValue('Speed', $this->ReadPropertyInteger('DefaultSpeed'));
+        }
+
+        $this->SetTimerInterval('Update', max(0, $this->ReadPropertyInteger('UpdateInterval')) * 1000);
+        $this->SetTimerInterval('Snapshot', $this->ReadPropertyBoolean('CreateSnapshot') ? max(0, $this->ReadPropertyInteger('SnapshotInterval')) * 1000 : 0);
+
+        // Initial read-out
+        if ($this->ReadDeviceInfo()) {
+            $this->ReadPresets();
+            $this->UpdateStatus();
+            if ($this->ReadPropertyBoolean('EnableImageSettings')) {
+                $this->ReadImageSettings();
+            }
+            if ($this->ReadPropertyBoolean('EnableDetectionSwitches')) {
+                $this->ReadDetectionSettings();
+            }
+        }
+    }
+
+    public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
+    {
+        if ($Message === IPS_KERNELSTARTED) {
+            $this->ApplyChanges();
+        }
+    }
+
+    public function GetConfigurationForm()
+    {
+        $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
+        $hookUrl = $this->HookPath();
+        foreach ($form['elements'] as &$element) {
+            if (($element['name'] ?? '') === 'EventPanel') {
+                foreach ($element['items'] as &$item) {
+                    if (($item['name'] ?? '') === 'HookInfo') {
+                        $item['caption'] = sprintf($this->Translate('WebHook of this instance: %s'), $hookUrl);
+                    }
+                }
+            }
+        }
+        return json_encode($form);
+    }
+
+    // ------------------------------------------------------------------
+    // Actions from the visualization
+    // ------------------------------------------------------------------
+
+    public function RequestAction($Ident, $Value)
+    {
+        switch ($Ident) {
+            case 'Move':
+                $this->Move((int) $Value);
+                return;
+            case 'Speed':
+                $this->SetValue('Speed', max(1, min(100, (int) $Value)));
+                return;
+            case 'Zoom':
+                $this->Zoom((int) $Value);
+                return;
+            case 'Focus':
+                $this->Focus((int) $Value);
+                return;
+            case 'Iris':
+                $this->Iris((int) $Value);
+                return;
+            case 'Preset':
+                if ($this->GotoPreset((int) $Value)) {
+                    $this->SetValue('Preset', (int) $Value);
+                }
+                return;
+            case 'Home':
+                $this->GotoHome();
+                return;
+            case 'Patrol':
+                $current = $this->GetValue('Patrol');
+                if ((int) $Value === 0) {
+                    if ($current > 0) {
+                        $this->StopPatrol($current);
+                    }
+                    $this->SetValue('Patrol', 0);
+                } elseif ($this->StartPatrol((int) $Value)) {
+                    $this->SetValue('Patrol', (int) $Value);
+                }
+                return;
+            case 'Pattern':
+                $current = $this->GetValue('Pattern');
+                if ((int) $Value === 0) {
+                    if ($current > 0) {
+                        $this->StopPattern($current);
+                    }
+                    $this->SetValue('Pattern', 0);
+                } elseif ($this->RunPattern((int) $Value)) {
+                    $this->SetValue('Pattern', (int) $Value);
+                }
+                return;
+            case 'Azimuth':
+                $this->MoveAbsolute((float) $Value, $this->GetValue('Elevation'), $this->GetValue('ZoomFactor'));
+                return;
+            case 'Elevation':
+                $this->MoveAbsolute($this->GetValue('Azimuth'), (float) $Value, $this->GetValue('ZoomFactor'));
+                return;
+            case 'ZoomFactor':
+                $this->MoveAbsolute($this->GetValue('Azimuth'), $this->GetValue('Elevation'), (float) $Value);
+                return;
+            case 'Snapshot':
+                $this->UpdateSnapshot();
+                return;
+        }
+
+        if (isset(self::IMAGE_SETTINGS[$Ident]) || $Ident === 'BLC' || $Ident === 'ImageFlip') {
+            $this->SetImageSetting($Ident, (int) $Value);
+            return;
+        }
+
+        if (isset(self::DETECTIONS[$Ident])) {
+            $this->SetDetection($Ident, (bool) $Value);
+            return;
+        }
+
+        throw new Exception(sprintf('Invalid ident: %s', $Ident));
+    }
+
+    // ------------------------------------------------------------------
+    // Public functions: PTZ
+    // ------------------------------------------------------------------
+
+    /** Moves the camera in a direction (0=stop, 1=up, 2=down, 3=left, 4=right, 5-8=diagonal). */
+    public function Move(int $Direction): bool
+    {
+        if (!isset(self::DIRECTIONS[$Direction])) {
+            trigger_error($this->Translate('Invalid direction'), E_USER_WARNING);
+            return false;
+        }
+        [$pan, $tilt] = self::DIRECTIONS[$Direction];
+        $speed = $this->CurrentSpeed();
+        $step = $this->ReadPropertyInteger('StepDuration');
+
+        if ($Direction !== 0 && $step > 0) {
+            $ok = $this->MomentaryMove($pan * $speed, $tilt * $speed, 0, $step);
+            $this->SetValue('Move', 0);
+            return $ok;
+        }
+        $ok = $this->ContinuousMove($pan * $speed, $tilt * $speed, 0);
+        if ($ok) {
+            $this->SetValue('Move', $Direction);
+        }
+        return $ok;
+    }
+
+    /** Continuous movement, values -100..100 each. 0/0/0 stops the camera. */
+    public function ContinuousMove(int $Pan, int $Tilt, int $Zoom): bool
+    {
+        $xml = sprintf('<PTZData version="2.0" xmlns="%s"><pan>%d</pan><tilt>%d</tilt><zoom>%d</zoom></PTZData>',
+            self::XMLNS, $this->Clamp($Pan), $this->Clamp($Tilt), $this->Clamp($Zoom));
+        return $this->Put($this->PtzPath('/continuous'), $xml) !== false;
+    }
+
+    /** Movement for a fixed duration in milliseconds, values -100..100 each. */
+    public function MomentaryMove(int $Pan, int $Tilt, int $Zoom, int $Duration): bool
+    {
+        $xml = sprintf('<PTZData version="2.0" xmlns="%s"><pan>%d</pan><tilt>%d</tilt><zoom>%d</zoom><Momentary><duration>%d</duration></Momentary></PTZData>',
+            self::XMLNS, $this->Clamp($Pan), $this->Clamp($Tilt), $this->Clamp($Zoom), max(1, $Duration));
+        if ($this->Put($this->PtzPath('/momentary'), $xml, true) !== false) {
+            return true;
+        }
+        // Fallback for firmware without /momentary
+        if (!$this->ContinuousMove($Pan, $Tilt, $Zoom)) {
+            return false;
+        }
+        IPS_Sleep(max(1, $Duration));
+        return $this->ContinuousMove(0, 0, 0);
+    }
+
+    public function Stop(): bool
+    {
+        $ok = $this->ContinuousMove(0, 0, 0);
+        $this->SetValue('Move', 0);
+        $this->SetValue('Zoom', 0);
+        return $ok;
+    }
+
+    /** Zoom: -1 = out (wide), 0 = stop, 1 = in (tele). */
+    public function Zoom(int $Direction): bool
+    {
+        $Direction = max(-1, min(1, $Direction));
+        $speed = $this->CurrentSpeed();
+        $step = $this->ReadPropertyInteger('StepDuration');
+        if ($Direction !== 0 && $step > 0) {
+            $ok = $this->MomentaryMove(0, 0, $Direction * $speed, $step);
+            $this->SetValue('Zoom', 0);
+            return $ok;
+        }
+        $ok = $this->ContinuousMove(0, 0, $Direction * $speed);
+        if ($ok) {
+            $this->SetValue('Zoom', $Direction);
+        }
+        return $ok;
+    }
+
+    /** Focus: -1 = near, 0 = stop, 1 = far, 2 = one-push autofocus. */
+    public function Focus(int $Direction): bool
+    {
+        if ($Direction === 2) {
+            $ok = $this->Put($this->PtzPath('/onepushfoucs/start'), '') !== false; // sic: Hikvision spelling
+            $this->SetValue('Focus', 0);
+            return $ok;
+        }
+        $Direction = max(-1, min(1, $Direction));
+        return $this->LensControl('focus', 'FocusData', 'focus', $Direction, 'Focus');
+    }
+
+    /** Iris: -1 = close, 0 = stop, 1 = open. */
+    public function Iris(int $Direction): bool
+    {
+        $Direction = max(-1, min(1, $Direction));
+        return $this->LensControl('iris', 'IrisData', 'iris', $Direction, 'Iris');
+    }
+
+    /** Absolute position: azimuth 0..360°, elevation in °, zoom factor (1.0 = wide). */
+    public function MoveAbsolute(float $Azimuth, float $Elevation, float $Zoom): bool
+    {
+        $azimuth = (int) round(fmod(fmod($Azimuth, 360.0) + 360.0, 360.0) * 10);
+        $xml = sprintf('<PTZData version="2.0" xmlns="%s"><AbsoluteHigh><elevation>%d</elevation><azimuth>%d</azimuth><absoluteZoom>%d</absoluteZoom></AbsoluteHigh></PTZData>',
+            self::XMLNS, (int) round($Elevation * 10), $azimuth, (int) round(max(1.0, $Zoom) * 10));
+        $ok = $this->Put($this->PtzPath('/absolute'), $xml) !== false;
+        if ($ok) {
+            $this->SetValue('Azimuth', $azimuth / 10);
+            $this->SetValue('Elevation', $Elevation);
+            $this->SetValue('ZoomFactor', max(1.0, $Zoom));
+        }
+        return $ok;
+    }
+
+    /** 3D positioning (zoom into a rectangle), coordinates 0..255 relative to the image. */
+    public function Position3D(int $StartX, int $StartY, int $EndX, int $EndY): bool
+    {
+        $c = static function (int $v): int {
+            return max(0, min(255, $v));
+        };
+        $xml = sprintf('<Position3D version="2.0" xmlns="%s"><StartPoint><positionX>%d</positionX><positionY>%d</positionY></StartPoint><EndPoint><positionX>%d</positionX><positionY>%d</positionY></EndPoint></Position3D>',
+            self::XMLNS, $c($StartX), $c($StartY), $c($EndX), $c($EndY));
+        return $this->Put($this->PtzPath('/position3D'), $xml) !== false;
+    }
+
+    public function GotoHome(): bool
+    {
+        return $this->Put($this->PtzPath('/homeposition/goto'), '') !== false;
+    }
+
+    public function SetHome(): bool
+    {
+        return $this->Put($this->PtzPath('/homeposition'), '') !== false;
+    }
+
+    // ------------------------------------------------------------------
+    // Public functions: presets, patrols, patterns
+    // ------------------------------------------------------------------
+
+    public function GotoPreset(int $PresetID): bool
+    {
+        return $this->Put($this->PtzPath(sprintf('/presets/%d/goto', $PresetID)), '') !== false;
+    }
+
+    /** Saves the current position as preset (1..300). */
+    public function SetPreset(int $PresetID, string $Name): bool
+    {
+        if ($Name === '') {
+            $Name = 'Preset ' . $PresetID;
+        }
+        $xml = sprintf('<PTZPreset version="2.0" xmlns="%s"><id>%d</id><presetName>%s</presetName></PTZPreset>',
+            self::XMLNS, $PresetID, htmlspecialchars($Name, ENT_XML1));
+        $ok = $this->Put($this->PtzPath(sprintf('/presets/%d', $PresetID)), $xml) !== false;
+        if ($ok) {
+            $this->ReadPresets();
+        }
+        return $ok;
+    }
+
+    public function DeletePreset(int $PresetID): bool
+    {
+        $ok = $this->Request('DELETE', $this->PtzPath(sprintf('/presets/%d', $PresetID))) !== false;
+        if ($ok) {
+            $this->ReadPresets();
+        }
+        return $ok;
+    }
+
+    /** Reads all presets of the camera and builds the preset profile. Returns [id => name]. */
+    public function ReadPresets(): array
+    {
+        $body = $this->Get($this->PtzPath('/presets'));
+        if ($body === false) {
+            return [];
+        }
+        $xp = $this->XPath($body);
+        if ($xp === null) {
+            return [];
+        }
+        $presets = [];
+        foreach ($xp->query($this->LocalPath('PTZPreset')) as $node) {
+            $id = (int) $this->NodeValue($xp, $node, 'id');
+            $name = trim((string) $this->NodeValue($xp, $node, 'presetName'));
+            $enabled = $this->NodeValue($xp, $node, 'enabled');
+            if ($id <= 0 || ($enabled !== null && strtolower($enabled) !== 'true')) {
+                continue;
+            }
+            $presets[$id] = $name !== '' ? $name : 'Preset ' . $id;
+        }
+        ksort($presets);
+        $this->WriteAttributeString('Presets', json_encode($presets));
+        $this->UpdatePresetProfile($presets);
+        $this->SendDebug('Presets', json_encode($presets), 0);
+        return $presets;
+    }
+
+    public function StartPatrol(int $PatrolID): bool
+    {
+        return $this->Put($this->PtzPath(sprintf('/patrols/%d/start', $PatrolID)), '') !== false;
+    }
+
+    public function StopPatrol(int $PatrolID): bool
+    {
+        return $this->Put($this->PtzPath(sprintf('/patrols/%d/stop', $PatrolID)), '') !== false;
+    }
+
+    public function RunPattern(int $PatternID): bool
+    {
+        return $this->Put($this->PtzPath(sprintf('/patterns/%d/run', $PatternID)), '') !== false;
+    }
+
+    public function StopPattern(int $PatternID): bool
+    {
+        return $this->Put($this->PtzPath(sprintf('/patterns/%d/stop', $PatternID)), '') !== false;
+    }
+
+    // ------------------------------------------------------------------
+    // Public functions: status, device
+    // ------------------------------------------------------------------
+
+    /** Reads PTZ position (azimuth, elevation, zoom) – called by the update timer. */
+    public function UpdateStatus(): bool
+    {
+        $body = $this->Get($this->PtzPath('/status'));
+        if ($body === false) {
+            return false;
+        }
+        $xp = $this->XPath($body);
+        if ($xp === null) {
+            return false;
+        }
+        $azimuth = $this->Query($xp, 'AbsoluteHigh/azimuth');
+        $elevation = $this->Query($xp, 'AbsoluteHigh/elevation');
+        $zoom = $this->Query($xp, 'AbsoluteHigh/absoluteZoom');
+        if ($azimuth !== null) {
+            $this->SetValue('Azimuth', ((int) $azimuth) / 10);
+        }
+        if ($elevation !== null) {
+            $this->SetValue('Elevation', ((int) $elevation) / 10);
+        }
+        if ($zoom !== null) {
+            $this->SetValue('ZoomFactor', max(1, (int) $zoom) / 10);
+        }
+        return true;
+    }
+
+    public function GetDeviceInfo(): array
+    {
+        $body = $this->Get('/ISAPI/System/deviceInfo');
+        if ($body === false) {
+            return [];
+        }
+        $xp = $this->XPath($body);
+        if ($xp === null) {
+            return [];
+        }
+        $info = [];
+        foreach (['deviceName', 'model', 'serialNumber', 'macAddress', 'firmwareVersion', 'firmwareReleasedDate', 'deviceType'] as $key) {
+            $info[$key] = (string) $this->Query($xp, 'DeviceInfo/' . $key);
+        }
+        return $info;
+    }
+
+    public function ReadDeviceInfo(): bool
+    {
+        $info = $this->GetDeviceInfo();
+        if (count($info) === 0) {
+            return false;
+        }
+        $this->SetValue('Model', $info['model']);
+        $this->SetValue('Firmware', trim($info['firmwareVersion'] . ' ' . $info['firmwareReleasedDate']));
+        return true;
+    }
+
+    public function Reboot(): bool
+    {
+        return $this->Put('/ISAPI/System/reboot', '') !== false;
+    }
+
+    /** Button in the configuration form. */
+    public function TestConnection(): void
+    {
+        $info = $this->GetDeviceInfo();
+        if (count($info) === 0) {
+            echo $this->Translate('Connection failed. See the debug output for details.');
+            return;
+        }
+        $this->ReadDeviceInfo();
+        echo sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s\n%s: %s %s\nMAC: %s",
+            $this->Translate('Connection successful'),
+            $this->Translate('Name'), $info['deviceName'],
+            $this->Translate('Model'), $info['model'],
+            $this->Translate('Serial number'), $info['serialNumber'],
+            $this->Translate('Firmware'), $info['firmwareVersion'], $info['firmwareReleasedDate'],
+            $info['macAddress']);
+    }
+
+    // ------------------------------------------------------------------
+    // Public functions: image settings
+    // ------------------------------------------------------------------
+
+    /** Reads all image settings; settings the firmware does not offer are hidden. */
+    public function ReadImageSettings(): bool
+    {
+        $body = $this->Get(sprintf('/ISAPI/Image/channels/%d', $this->Channel()));
+        if ($body === false) {
+            return false;
+        }
+        $xp = $this->XPath($body);
+        if ($xp === null) {
+            return false;
+        }
+
+        foreach (self::IMAGE_SETTINGS as $ident => [$sub, $path, $kind, $map]) {
+            $raw = $this->Query($xp, $path);
+            $this->SetHiddenIfExists($ident, $raw === null);
+            if ($raw === null) {
+                continue;
+            }
+            switch ($kind) {
+                case 'int':
+                    $this->SetValue($ident, (int) $raw);
+                    break;
+                case 'bool':
+                    $this->SetValue($ident, strtolower($raw) === 'true');
+                    break;
+                case 'enum':
+                    $key = array_search(strtolower($raw), array_map('strtolower', $map), true);
+                    if ($key !== false) {
+                        $this->SetValue($ident, $key);
+                    }
+                    break;
+            }
+        }
+
+        // BLC
+        $blcEnabled = $this->Query($xp, 'BLC/enabled');
+        $this->SetHiddenIfExists('BLC', $blcEnabled === null);
+        if ($blcEnabled !== null) {
+            $mode = strtoupper((string) $this->Query($xp, 'BLC/BLCMode'));
+            $key = array_search($mode, self::BLC_MODES, true);
+            $this->SetValue('BLC', strtolower($blcEnabled) === 'true' ? ($key !== false ? $key : 6) : 0);
+        }
+
+        // Image flip
+        $flipEnabled = $this->Query($xp, 'ImageFlip/enabled');
+        $this->SetHiddenIfExists('ImageFlip', $flipEnabled === null);
+        if ($flipEnabled !== null) {
+            $style = strtoupper((string) $this->Query($xp, 'ImageFlip/ImageFlipStyle'));
+            $key = array_search($style, self::FLIP_STYLES, true);
+            $this->SetValue('ImageFlip', strtolower($flipEnabled) === 'true' ? ($key !== false ? $key : 3) : 0);
+        }
+        return true;
+    }
+
+    /** Sets an image setting by its variable ident (e.g. 'Brightness', 'DayNight', 'BLC'). */
+    public function SetImageSetting(string $Ident, int $Value): bool
+    {
+        $values = [];
+        if ($Ident === 'BLC') {
+            $sub = 'BLC';
+            $values['BLC/enabled'] = ((int) $Value > 0) ? 'true' : 'false';
+            if (isset(self::BLC_MODES[(int) $Value])) {
+                $values['BLC/BLCMode'] = self::BLC_MODES[(int) $Value];
+            }
+        } elseif ($Ident === 'ImageFlip') {
+            $sub = 'ImageFlip';
+            $values['ImageFlip/enabled'] = ((int) $Value > 0) ? 'true' : 'false';
+            if (isset(self::FLIP_STYLES[(int) $Value])) {
+                $values['ImageFlip/ImageFlipStyle'] = self::FLIP_STYLES[(int) $Value];
+            }
+        } elseif (isset(self::IMAGE_SETTINGS[$Ident])) {
+            [$sub, $path, $kind, $map] = self::IMAGE_SETTINGS[$Ident];
+            switch ($kind) {
+                case 'int':
+                    $values[$path] = (string) (int) $Value;
+                    break;
+                case 'bool':
+                    $values[$path] = $Value ? 'true' : 'false';
+                    break;
+                case 'enum':
+                    if (!isset($map[(int) $Value])) {
+                        trigger_error($this->Translate('Invalid value'), E_USER_WARNING);
+                        return false;
+                    }
+                    $values[$path] = $map[(int) $Value];
+                    break;
+            }
+        } else {
+            trigger_error(sprintf('Unknown image setting: %s', $Ident), E_USER_WARNING);
+            return false;
+        }
+
+        $ok = $this->ModifyResource(sprintf('/ISAPI/Image/channels/%d/%s', $this->Channel(), $sub), $values);
+        if ($ok) {
+            $isBool = isset(self::IMAGE_SETTINGS[$Ident]) && self::IMAGE_SETTINGS[$Ident][2] === 'bool';
+            $this->SetValue($Ident, $isBool ? ($Value !== 0) : $Value);
+        }
+        return $ok;
+    }
+
+    // ------------------------------------------------------------------
+    // Public functions: detection & events
+    // ------------------------------------------------------------------
+
+    public function ReadDetectionSettings(): void
+    {
+        foreach (self::DETECTIONS as $ident => [$path, $xpath]) {
+            $body = $this->Get(sprintf($path, $this->Channel()), true);
+            $value = null;
+            if ($body !== false && ($xp = $this->XPath($body)) !== null) {
+                $value = $this->Query($xp, $xpath);
+            }
+            $this->SetHiddenIfExists($ident, $value === null);
+            if ($value !== null) {
+                $this->SetValue($ident, strtolower($value) === 'true');
+            }
+        }
+    }
+
+    /** Enables/disables a detection, ident: DetectMotion, DetectLine, DetectIntrusion, DetectEntrance, DetectExit, DetectTamper. */
+    public function SetDetection(string $Ident, bool $Enabled): bool
+    {
+        if (!isset(self::DETECTIONS[$Ident])) {
+            trigger_error(sprintf('Unknown detection: %s', $Ident), E_USER_WARNING);
+            return false;
+        }
+        [$path, $xpath] = self::DETECTIONS[$Ident];
+        $ok = $this->ModifyResource(sprintf($path, $this->Channel()), [$xpath => $Enabled ? 'true' : 'false']);
+        if ($ok) {
+            $this->SetValue($Ident, $Enabled);
+        }
+        return $ok;
+    }
+
+    /**
+     * Configures the camera so that it sends its events to the WebHook of this instance:
+     * HTTP host notification + linkage "notify surveillance center" on the event triggers.
+     */
+    public function SetupEventNotification(): void
+    {
+        $symconHost = $this->ReadPropertyString('SymconHost');
+        if ($symconHost === '') {
+            echo $this->Translate('Please enter the IP address of the IP-Symcon server first and apply the changes.');
+            return;
+        }
+        $isIP = filter_var($symconHost, FILTER_VALIDATE_IP) !== false;
+        $hostValues = [
+            'HttpHostNotification/url'                      => $this->HookPath(),
+            'HttpHostNotification/protocolType'             => 'HTTP',
+            'HttpHostNotification/parameterFormatType'      => 'XML',
+            'HttpHostNotification/addressingFormatType'     => $isIP ? 'ipaddress' : 'hostname',
+            ($isIP ? 'HttpHostNotification/ipAddress' : 'HttpHostNotification/hostName') => $symconHost,
+            'HttpHostNotification/portNo'                   => (string) $this->ReadPropertyInteger('SymconPort'),
+            'HttpHostNotification/httpAuthenticationMethod' => 'none'
+        ];
+        $report = [];
+
+        $hostPath = '/ISAPI/Event/notification/httpHosts/1';
+        $ok = $this->ModifyResource($hostPath, $hostValues, true, true);
+        if (!$ok) {
+            $xml = sprintf('<HttpHostNotification version="2.0" xmlns="%s"><id>1</id><url>%s</url><protocolType>HTTP</protocolType><parameterFormatType>XML</parameterFormatType><addressingFormatType>%s</addressingFormatType>%s<portNo>%d</portNo><httpAuthenticationMethod>none</httpAuthenticationMethod></HttpHostNotification>',
+                self::XMLNS, htmlspecialchars($this->HookPath(), ENT_XML1), $isIP ? 'ipaddress' : 'hostname',
+                $isIP ? '<ipAddress>' . htmlspecialchars($symconHost, ENT_XML1) . '</ipAddress>' : '<hostName>' . htmlspecialchars($symconHost, ENT_XML1) . '</hostName>',
+                $this->ReadPropertyInteger('SymconPort'));
+            $ok = $this->Put($hostPath, $xml) !== false;
+        }
+        $report[] = ($ok ? '✔ ' : '✘ ') . $this->Translate('Alarm server (HTTP host)') . ': ' . $symconHost . ':' . $this->ReadPropertyInteger('SymconPort') . $this->HookPath();
+
+        foreach (self::EVENT_TRIGGERS as $trigger) {
+            $result = $this->AddCenterLinkage($trigger);
+            if ($result === null) {
+                $report[] = '– ' . $trigger . ': ' . $this->Translate('not supported');
+            } else {
+                $report[] = ($result ? '✔ ' : '✘ ') . $trigger;
+            }
+        }
+        echo $this->Translate('Event notification setup') . ":\n\n" . implode("\n", $report);
+    }
+
+    /** Sends a test event to the own WebHook logic (without camera). */
+    public function SimulateEvent(string $EventType): void
+    {
+        $this->HandleEvent($EventType, 'active', 'simulated');
+    }
+
+    /** Timer: resets event variables after the configured time. */
+    public function ResetEvents(): void
+    {
+        $times = json_decode($this->ReadAttributeString('EventTimes'), true) ?: [];
+        $reset = $this->ReadPropertyInteger('EventResetTime');
+        $now = time();
+        foreach ($times as $ident => $time) {
+            if ($now - $time >= $reset) {
+                if (@$this->GetIDForIdent($ident) && $this->GetValue($ident)) {
+                    $this->SetValue($ident, false);
+                }
+                unset($times[$ident]);
+            }
+        }
+        $this->WriteAttributeString('EventTimes', json_encode($times));
+        if (count($times) === 0) {
+            $this->SetTimerInterval('EventReset', 0);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Public functions: media
+    // ------------------------------------------------------------------
+
+    public function UpdateSnapshot(): bool
+    {
+        $mediaID = @IPS_GetObjectIDByIdent('SnapshotMedia', $this->InstanceID);
+        $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()));
+        if ($data === false || strlen($data) < 100) {
+            return false;
+        }
+        if ($mediaID === false) {
+            $this->MaintainMedia();
+            $mediaID = @IPS_GetObjectIDByIdent('SnapshotMedia', $this->InstanceID);
+            if ($mediaID === false) {
+                return false;
+            }
+        }
+        IPS_SetMediaContent($mediaID, base64_encode($data));
+        IPS_SendMediaEvent($mediaID);
+        return true;
+    }
+
+    /** Returns the RTSP URL (incl. credentials) of the configured stream. */
+    public function GetStreamURL(): string
+    {
+        return sprintf('rtsp://%s:%s@%s:%d/Streaming/Channels/%d%02d',
+            rawurlencode($this->ReadPropertyString('Username')),
+            rawurlencode($this->ReadPropertyString('Password')),
+            $this->ReadPropertyString('Host'),
+            $this->ReadPropertyInteger('RTSPPort'),
+            $this->Channel(),
+            $this->ReadPropertyInteger('StreamChannel'));
+    }
+
+    // ------------------------------------------------------------------
+    // WebHook
+    // ------------------------------------------------------------------
+
+    protected function ProcessHookData()
+    {
+        if ($this->ReadPropertyBoolean('CheckEventSource')) {
+            $remote = $_SERVER['REMOTE_ADDR'] ?? '';
+            $camera = gethostbyname($this->ReadPropertyString('Host'));
+            if ($remote !== '' && $remote !== $camera) {
+                $this->SendDebug('WebHook', 'Rejected request from ' . $remote, 0);
+                http_response_code(403);
+                echo 'Forbidden';
+                return;
+            }
+        }
+
+        // Hikvision sends either plain XML/JSON or multipart/form-data (XML + picture)
+        $payloads = [];
+        $input = file_get_contents('php://input');
+        if ($input !== false && $input !== '') {
+            $payloads[] = $input;
+        }
+        foreach ($_POST as $value) {
+            if (is_string($value)) {
+                $payloads[] = $value;
+            }
+        }
+        foreach ($_FILES as $file) {
+            if (isset($file['tmp_name']) && is_string($file['tmp_name']) && is_file($file['tmp_name'])
+                && !preg_match('/image/i', (string) ($file['type'] ?? ''))) {
+                $payloads[] = (string) file_get_contents($file['tmp_name']);
+            }
+        }
+
+        foreach ($payloads as $payload) {
+            $this->SendDebug('WebHook', substr($payload, 0, 2000), 0);
+            $type = $this->ExtractField($payload, 'eventType');
+            if ($type === null) {
+                continue;
+            }
+            $state = $this->ExtractField($payload, 'eventState') ?? 'active';
+            $description = $this->ExtractField($payload, 'eventDescription') ?? '';
+            $this->HandleEvent($type, $state, $description);
+        }
+        echo 'OK';
+    }
+
+    private function HandleEvent(string $type, string $state, string $description): void
+    {
+        if (!$this->ReadPropertyBoolean('EnableEvents')) {
+            $this->SendDebug('Event', 'Events are disabled in the instance configuration', 0);
+            return;
+        }
+        $key = strtolower($type);
+        $active = strtolower($state) === 'active';
+
+        // "videoloss inactive" is the heartbeat of Hikvision devices
+        if ($key === 'videoloss' && !$active) {
+            $this->SetValue('Connected', true);
+            return;
+        }
+
+        if ($active) {
+            $this->SetValue('LastEvent', $description !== '' ? sprintf('%s (%s)', $type, $description) : $type);
+            $this->SetValue('LastEventTime', time());
+        }
+
+        if (!isset(self::EVENT_MAP[$key])) {
+            $this->SendDebug('Event', 'Unhandled event type: ' . $type, 0);
+            return;
+        }
+        $ident = self::EVENT_MAP[$key];
+        $this->SetValue($ident, $active);
+
+        $times = json_decode($this->ReadAttributeString('EventTimes'), true) ?: [];
+        if ($active) {
+            $times[$ident] = time();
+            $this->SetTimerInterval('EventReset', 1000);
+        } else {
+            unset($times[$ident]);
+        }
+        $this->WriteAttributeString('EventTimes', json_encode($times));
+    }
+
+    private function ExtractField(string $payload, string $field): ?string
+    {
+        if (preg_match('/<' . $field . '>\s*([^<]*?)\s*<\/' . $field . '>/i', $payload, $m)) {
+            return $m[1];
+        }
+        if (preg_match('/"' . $field . '"\s*:\s*"([^"]*)"/i', $payload, $m)) {
+            return $m[1];
+        }
+        return null;
+    }
+
+    private function HookPath(): string
+    {
+        return '/hook/hikptz' . $this->InstanceID;
+    }
+
+    private function RegisterHook(string $hook): void
+    {
+        $ids = IPS_GetInstanceListByModuleID(self::WEBHOOK_CONTROL_GUID);
+        if (count($ids) === 0) {
+            $this->LogMessage($this->Translate('WebHook Control instance not found'), KL_WARNING);
+            return;
+        }
+        $hooks = json_decode(IPS_GetProperty($ids[0], 'Hooks'), true) ?: [];
+        foreach ($hooks as $index => $entry) {
+            if ($entry['Hook'] === $hook) {
+                if ($entry['TargetID'] === $this->InstanceID) {
+                    return;
+                }
+                $hooks[$index]['TargetID'] = $this->InstanceID;
+                IPS_SetProperty($ids[0], 'Hooks', json_encode($hooks));
+                IPS_ApplyChanges($ids[0]);
+                return;
+            }
+        }
+        $hooks[] = ['Hook' => $hook, 'TargetID' => $this->InstanceID];
+        IPS_SetProperty($ids[0], 'Hooks', json_encode($hooks));
+        IPS_ApplyChanges($ids[0]);
+    }
+
+    private function UnregisterHook(string $hook): void
+    {
+        $ids = IPS_GetInstanceListByModuleID(self::WEBHOOK_CONTROL_GUID);
+        if (count($ids) === 0) {
+            return;
+        }
+        $hooks = json_decode(IPS_GetProperty($ids[0], 'Hooks'), true) ?: [];
+        $filtered = array_values(array_filter($hooks, function ($entry) use ($hook) {
+            return !($entry['Hook'] === $hook && $entry['TargetID'] === $this->InstanceID);
+        }));
+        if (count($filtered) !== count($hooks)) {
+            IPS_SetProperty($ids[0], 'Hooks', json_encode($filtered));
+            IPS_ApplyChanges($ids[0]);
+        }
+    }
+
+    /** Adds the linkage "notify surveillance center" to an event trigger. null = trigger not available. */
+    private function AddCenterLinkage(string $trigger): ?bool
+    {
+        $path = '/ISAPI/Event/triggers/' . $trigger;
+        $body = $this->Get($path, true);
+        if ($body === false) {
+            return null;
+        }
+        $doc = $this->Dom($body);
+        if ($doc === null) {
+            return false;
+        }
+        $xp = new DOMXPath($doc);
+        if ($xp->query($this->LocalPath('EventTriggerNotification/notificationMethod') . "[text()='center']")->length > 0) {
+            return true;
+        }
+        $lists = $xp->query($this->LocalPath('EventTriggerNotificationList'));
+        if ($lists->length === 0) {
+            $triggers = $xp->query($this->LocalPath('EventTrigger'));
+            if ($triggers->length === 0) {
+                return false;
+            }
+            $list = $doc->createElementNS($doc->documentElement->namespaceURI, 'EventTriggerNotificationList');
+            $triggers->item(0)->appendChild($list);
+        } else {
+            $list = $lists->item(0);
+        }
+        $ns = $doc->documentElement->namespaceURI;
+        $notification = $doc->createElementNS($ns, 'EventTriggerNotification');
+        $notification->appendChild($doc->createElementNS($ns, 'id', 'center'));
+        $notification->appendChild($doc->createElementNS($ns, 'notificationMethod', 'center'));
+        $notification->appendChild($doc->createElementNS($ns, 'notificationRecurrence', 'beginning'));
+        $list->appendChild($notification);
+        return $this->Put($path, $doc->saveXML()) !== false;
+    }
+
+    // ------------------------------------------------------------------
+    // Variables, profiles, media
+    // ------------------------------------------------------------------
+
+    private function MaintainVariables(): void
+    {
+        $image = $this->ReadPropertyBoolean('EnableImageSettings');
+        $detect = $this->ReadPropertyBoolean('EnableDetectionSwitches');
+        $events = $this->ReadPropertyBoolean('EnableEvents');
+
+        // Status / device
+        $this->MaintainVariable('Connected', $this->Translate('Connected'), VARIABLETYPE_BOOLEAN, 'HIKPTZ.Online', 1, true);
+        $this->MaintainVariable('Model', $this->Translate('Model'), VARIABLETYPE_STRING, '', 2, true);
+        $this->MaintainVariable('Firmware', $this->Translate('Firmware'), VARIABLETYPE_STRING, '', 3, true);
+
+        // PTZ
+        $this->MaintainVariable('Move', $this->Translate('Pan/Tilt'), VARIABLETYPE_INTEGER, 'HIKPTZ.Move', 10, true);
+        $this->MaintainVariable('Speed', $this->Translate('Speed'), VARIABLETYPE_INTEGER, 'HIKPTZ.Speed', 11, true);
+        $this->MaintainVariable('Zoom', $this->Translate('Zoom'), VARIABLETYPE_INTEGER, 'HIKPTZ.Zoom', 12, true);
+        $this->MaintainVariable('Focus', $this->Translate('Focus'), VARIABLETYPE_INTEGER, 'HIKPTZ.Focus', 13, true);
+        $this->MaintainVariable('Iris', $this->Translate('Iris'), VARIABLETYPE_INTEGER, 'HIKPTZ.Iris', 14, true);
+        $this->MaintainVariable('Preset', $this->Translate('Preset'), VARIABLETYPE_INTEGER, $this->PresetProfile(), 20, true);
+        $this->MaintainVariable('Home', $this->Translate('Home position'), VARIABLETYPE_INTEGER, 'HIKPTZ.Home', 21, true);
+        $this->MaintainVariable('Patrol', $this->Translate('Patrol'), VARIABLETYPE_INTEGER, 'HIKPTZ.Patrol', 22, true);
+        $this->MaintainVariable('Pattern', $this->Translate('Pattern'), VARIABLETYPE_INTEGER, 'HIKPTZ.Pattern', 23, true);
+        $this->MaintainVariable('Azimuth', $this->Translate('Azimuth'), VARIABLETYPE_FLOAT, 'HIKPTZ.Azimuth', 30, true);
+        $this->MaintainVariable('Elevation', $this->Translate('Elevation'), VARIABLETYPE_FLOAT, 'HIKPTZ.Elevation', 31, true);
+        $this->MaintainVariable('ZoomFactor', $this->Translate('Zoom factor'), VARIABLETYPE_FLOAT, 'HIKPTZ.ZoomFactor', 32, true);
+        $this->MaintainVariable('Snapshot', $this->Translate('Snapshot'), VARIABLETYPE_INTEGER, 'HIKPTZ.Snapshot', 33, $this->ReadPropertyBoolean('CreateSnapshot'));
+
+        foreach (['Move', 'Speed', 'Zoom', 'Focus', 'Iris', 'Preset', 'Home', 'Patrol', 'Pattern', 'Azimuth', 'Elevation', 'ZoomFactor'] as $ident) {
+            $this->EnableAction($ident);
+        }
+        if ($this->ReadPropertyBoolean('CreateSnapshot')) {
+            $this->EnableAction('Snapshot');
+        }
+
+        // Image settings
+        $imageVars = [
+            'Brightness'          => ['Brightness', VARIABLETYPE_INTEGER, '~Intensity.100', 40],
+            'Contrast'            => ['Contrast', VARIABLETYPE_INTEGER, '~Intensity.100', 41],
+            'Saturation'          => ['Saturation', VARIABLETYPE_INTEGER, '~Intensity.100', 42],
+            'Sharpness'           => ['Sharpness', VARIABLETYPE_INTEGER, '~Intensity.100', 43],
+            'DayNight'            => ['Day/Night mode', VARIABLETYPE_INTEGER, 'HIKPTZ.DayNight', 44],
+            'DayNightSensitivity' => ['Day/Night sensitivity', VARIABLETYPE_INTEGER, 'HIKPTZ.Level7', 45],
+            'SupplementLight'     => ['IR light', VARIABLETYPE_INTEGER, 'HIKPTZ.IR', 46],
+            'WDR'                 => ['WDR', VARIABLETYPE_INTEGER, 'HIKPTZ.OffOnAuto', 47],
+            'WDRLevel'            => ['WDR level', VARIABLETYPE_INTEGER, '~Intensity.100', 48],
+            'BLC'                 => ['Backlight compensation (BLC)', VARIABLETYPE_INTEGER, 'HIKPTZ.BLC', 49],
+            'HLC'                 => ['Highlight compensation (HLC)', VARIABLETYPE_BOOLEAN, '~Switch', 50],
+            'HLCLevel'            => ['HLC level', VARIABLETYPE_INTEGER, '~Intensity.100', 51],
+            'NoiseReduce'         => ['Noise reduction (3D DNR)', VARIABLETYPE_INTEGER, 'HIKPTZ.DNR', 52],
+            'NoiseReduceLevel'    => ['Noise reduction level', VARIABLETYPE_INTEGER, '~Intensity.100', 53],
+            'Defog'               => ['Defog', VARIABLETYPE_INTEGER, 'HIKPTZ.OffOnAuto', 54],
+            'ImageFlip'           => ['Image flip', VARIABLETYPE_INTEGER, 'HIKPTZ.Flip', 55]
+        ];
+        foreach ($imageVars as $ident => [$name, $type, $profile, $pos]) {
+            $this->MaintainVariable($ident, $this->Translate($name), $type, $profile, $pos, $image);
+            if ($image) {
+                $this->EnableAction($ident);
+            }
+        }
+
+        // Detection switches
+        $detectVars = [
+            'DetectMotion'    => ['Motion detection', 60],
+            'DetectLine'      => ['Line crossing detection', 61],
+            'DetectIntrusion' => ['Intrusion detection', 62],
+            'DetectEntrance'  => ['Region entrance detection', 63],
+            'DetectExit'      => ['Region exiting detection', 64],
+            'DetectTamper'    => ['Video tampering detection', 65]
+        ];
+        foreach ($detectVars as $ident => [$name, $pos]) {
+            $this->MaintainVariable($ident, $this->Translate($name), VARIABLETYPE_BOOLEAN, '~Switch', $pos, $detect);
+            if ($detect) {
+                $this->EnableAction($ident);
+            }
+        }
+
+        // Events
+        $eventVars = [
+            'EventMotion'         => ['Motion', '~Motion', 70],
+            'EventLineCrossing'   => ['Line crossing', '~Alert', 71],
+            'EventIntrusion'      => ['Intrusion', '~Alert', 72],
+            'EventRegionEntrance' => ['Region entrance', '~Alert', 73],
+            'EventRegionExiting'  => ['Region exiting', '~Alert', 74],
+            'EventTamper'         => ['Video tampering', '~Alert', 75],
+            'EventSceneChange'    => ['Scene change', '~Alert', 76]
+        ];
+        foreach ($eventVars as $ident => [$name, $profile, $pos]) {
+            $this->MaintainVariable($ident, $this->Translate($name), VARIABLETYPE_BOOLEAN, $profile, $pos, $events);
+        }
+        $this->MaintainVariable('LastEvent', $this->Translate('Last event'), VARIABLETYPE_STRING, '', 77, $events);
+        $this->MaintainVariable('LastEventTime', $this->Translate('Last event time'), VARIABLETYPE_INTEGER, '~UnixTimestamp', 78, $events);
+    }
+
+    private function MaintainMedia(): void
+    {
+        // Snapshot image
+        $snapshotID = @IPS_GetObjectIDByIdent('SnapshotMedia', $this->InstanceID);
+        if ($this->ReadPropertyBoolean('CreateSnapshot')) {
+            if ($snapshotID === false) {
+                $snapshotID = IPS_CreateMedia(MEDIATYPE_IMAGE);
+                IPS_SetParent($snapshotID, $this->InstanceID);
+                IPS_SetIdent($snapshotID, 'SnapshotMedia');
+                IPS_SetName($snapshotID, $this->Translate('Snapshot image'));
+                IPS_SetPosition($snapshotID, 5);
+                IPS_SetMediaFile($snapshotID, 'media' . DIRECTORY_SEPARATOR . 'HikvisionPTZ_' . $this->InstanceID . '.jpg', false);
+                IPS_SetMediaCached($snapshotID, true);
+            }
+        } elseif ($snapshotID !== false) {
+            IPS_DeleteMedia($snapshotID, true);
+        }
+
+        // Live stream (RTSP)
+        $streamID = @IPS_GetObjectIDByIdent('StreamMedia', $this->InstanceID);
+        if ($this->ReadPropertyBoolean('CreateStream')) {
+            if ($streamID === false) {
+                $streamID = IPS_CreateMedia(MEDIATYPE_STREAM);
+                IPS_SetParent($streamID, $this->InstanceID);
+                IPS_SetIdent($streamID, 'StreamMedia');
+                IPS_SetName($streamID, $this->Translate('Live stream'));
+                IPS_SetPosition($streamID, 4);
+            }
+            $url = $this->GetStreamURL();
+            if (IPS_GetMedia($streamID)['MediaFile'] !== $url) {
+                IPS_SetMediaFile($streamID, $url, false);
+            }
+        } elseif ($streamID !== false) {
+            IPS_DeleteMedia($streamID, false);
+        }
+    }
+
+    private function CreateProfiles(): void
+    {
+        $this->RegisterProfile(VARIABLETYPE_BOOLEAN, 'HIKPTZ.Online', 'Network', '', '', 0, 1, 0, [
+            [false, $this->Translate('Offline'), '', 0xFF0000],
+            [true, $this->Translate('Online'), '', 0x00C000]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Move', 'Move', '', '', 0, 8, 0, [
+            [5, '↖', '', -1], [1, '▲ ' . $this->Translate('Up'), '', -1], [6, '↗', '', -1],
+            [3, '◀ ' . $this->Translate('Left'), '', -1], [0, '■ ' . $this->Translate('Stop'), '', 0xFF0000], [4, $this->Translate('Right') . ' ▶', '', -1],
+            [7, '↙', '', -1], [2, '▼ ' . $this->Translate('Down'), '', -1], [8, '↘', '', -1]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Speed', 'Speedo', '', ' %', 1, 100, 1, []);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Zoom', 'Magnifier', '', '', -1, 1, 0, [
+            [-1, $this->Translate('Zoom out'), '', -1], [0, $this->Translate('Stop'), '', 0xFF0000], [1, $this->Translate('Zoom in'), '', -1]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Focus', 'Eyes', '', '', -1, 2, 0, [
+            [-1, $this->Translate('Near'), '', -1], [0, $this->Translate('Stop'), '', 0xFF0000], [1, $this->Translate('Far'), '', -1], [2, $this->Translate('Autofocus'), '', 0x0080FF]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Iris', 'Sun', '', '', -1, 1, 0, [
+            [-1, $this->Translate('Close'), '', -1], [0, $this->Translate('Stop'), '', 0xFF0000], [1, $this->Translate('Open'), '', -1]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Home', 'Home', '', '', 0, 0, 0, [
+            [0, $this->Translate('Go to'), '', 0x0080FF]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Snapshot', 'Image', '', '', 0, 0, 0, [
+            [0, $this->Translate('Refresh'), '', 0x0080FF]
+        ]);
+        $patrols = [[0, $this->Translate('Off'), '', -1]];
+        for ($i = 1; $i <= 8; $i++) {
+            $patrols[] = [$i, $this->Translate('Patrol') . ' ' . $i, '', 0x0080FF];
+        }
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Patrol', 'Repeat', '', '', 0, 8, 0, $patrols);
+        $patterns = [[0, $this->Translate('Off'), '', -1]];
+        for ($i = 1; $i <= 4; $i++) {
+            $patterns[] = [$i, $this->Translate('Pattern') . ' ' . $i, '', 0x0080FF];
+        }
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Pattern', 'Shuffle', '', '', 0, 4, 0, $patterns);
+        $this->RegisterProfile(VARIABLETYPE_FLOAT, 'HIKPTZ.Azimuth', 'WindDirection', '', ' °', 0, 359.9, 0.1, [], 1);
+        $this->RegisterProfile(VARIABLETYPE_FLOAT, 'HIKPTZ.Elevation', 'Intensity', '', ' °', -20, 90, 0.1, [], 1);
+        $this->RegisterProfile(VARIABLETYPE_FLOAT, 'HIKPTZ.ZoomFactor', 'Magnifier', '', ' x', 1, 20, 0.1, [], 1);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.DayNight', 'Moon', '', '', 0, 3, 0, [
+            [0, $this->Translate('Auto'), '', -1], [1, $this->Translate('Day'), '', 0xFFC000], [2, $this->Translate('Night'), '', 0x404080], [3, $this->Translate('Scheduled'), '', -1]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Level7', 'Intensity', '', '', 0, 7, 1, []);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.OffOnAuto', 'Gear', '', '', 0, 2, 0, [
+            [0, $this->Translate('Off'), '', -1], [1, $this->Translate('On'), '', 0x00C000], [2, $this->Translate('Auto'), '', 0x0080FF]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.IR', 'Bulb', '', '', 0, 1, 0, [
+            [0, $this->Translate('Off'), '', -1], [1, $this->Translate('IR light'), '', 0xC00000]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.BLC', 'Sun', '', '', 0, 6, 0, [
+            [0, $this->Translate('Off'), '', -1], [1, $this->Translate('Up'), '', -1], [2, $this->Translate('Down'), '', -1],
+            [3, $this->Translate('Left'), '', -1], [4, $this->Translate('Right'), '', -1], [5, $this->Translate('Center'), '', -1], [6, $this->Translate('Auto'), '', -1]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.DNR', 'Gear', '', '', 0, 2, 0, [
+            [0, $this->Translate('Off'), '', -1], [1, $this->Translate('Normal'), '', -1], [2, $this->Translate('Expert'), '', -1]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.Flip', 'Repeat', '', '', 0, 3, 0, [
+            [0, $this->Translate('Off'), '', -1], [1, $this->Translate('Left/Right'), '', -1], [2, $this->Translate('Up/Down'), '', -1], [3, $this->Translate('Center (180°)'), '', -1]
+        ]);
+
+        if (!IPS_VariableProfileExists($this->PresetProfile())) {
+            $presets = json_decode($this->ReadAttributeString('Presets'), true) ?: [];
+            $this->UpdatePresetProfile($presets);
+        }
+    }
+
+    private function UpdatePresetProfile(array $presets): void
+    {
+        $associations = [];
+        foreach (array_slice($presets, 0, 128, true) as $id => $name) {
+            $associations[] = [(int) $id, sprintf('%d: %s', $id, $name), '', -1];
+        }
+        $profile = $this->PresetProfile();
+        if (IPS_VariableProfileExists($profile)) {
+            // remove old associations
+            foreach (IPS_GetVariableProfile($profile)['Associations'] as $assoc) {
+                IPS_SetVariableProfileAssociation($profile, $assoc['Value'], '', '', -1);
+            }
+        }
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, $profile, 'Camera', '', '', 0, 300, 0, $associations);
+    }
+
+    private function PresetProfile(): string
+    {
+        return 'HIKPTZ.Preset.' . $this->InstanceID;
+    }
+
+    private function RegisterProfile(int $type, string $name, string $icon, string $prefix, string $suffix, $min, $max, $step, array $associations, int $digits = 0): void
+    {
+        if (!IPS_VariableProfileExists($name)) {
+            IPS_CreateVariableProfile($name, $type);
+        } elseif (IPS_GetVariableProfile($name)['ProfileType'] !== $type) {
+            IPS_DeleteVariableProfile($name);
+            IPS_CreateVariableProfile($name, $type);
+        }
+        IPS_SetVariableProfileIcon($name, $icon);
+        IPS_SetVariableProfileText($name, $prefix, $suffix);
+        if ($type !== VARIABLETYPE_BOOLEAN && $type !== VARIABLETYPE_STRING) {
+            IPS_SetVariableProfileValues($name, $min, $max, $step);
+        }
+        if ($type === VARIABLETYPE_FLOAT) {
+            IPS_SetVariableProfileDigits($name, $digits);
+        }
+        foreach ($associations as [$value, $text, $aIcon, $color]) {
+            IPS_SetVariableProfileAssociation($name, $value, $text, $aIcon, $color);
+        }
+    }
+
+    private function SetHiddenIfExists(string $ident, bool $hidden): void
+    {
+        $id = @$this->GetIDForIdent($ident);
+        if ($id !== false && $id > 0 && IPS_GetObject($id)['ObjectIsHidden'] !== $hidden) {
+            IPS_SetHidden($id, $hidden);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // ISAPI helpers
+    // ------------------------------------------------------------------
+
+    private function LensControl(string $resource, string $root, string $element, int $direction, string $ident): bool
+    {
+        $path = sprintf('/ISAPI/System/Video/inputs/channels/%d/%s', $this->Channel(), $resource);
+        $speed = $this->CurrentSpeed();
+        $xml = sprintf('<%1$s version="2.0" xmlns="%2$s"><%3$s>%4$d</%3$s></%1$s>', $root, self::XMLNS, $element, $direction * $speed);
+        $ok = $this->Put($path, $xml) !== false;
+        $step = $this->ReadPropertyInteger('StepDuration');
+        if ($ok && $direction !== 0 && $step > 0) {
+            IPS_Sleep($step);
+            $ok = $this->Put($path, sprintf('<%1$s version="2.0" xmlns="%2$s"><%3$s>0</%3$s></%1$s>', $root, self::XMLNS, $element)) !== false;
+            $direction = 0;
+        }
+        if ($ok) {
+            $this->SetValue($ident, $direction);
+        }
+        return $ok;
+    }
+
+    /**
+     * GET – modify elements – PUT. Hikvision expects complete documents on PUT,
+     * therefore the current document is read and only the given elements are changed.
+     */
+    private function ModifyResource(string $path, array $values, bool $createMissing = false, bool $quiet = false)
+    {
+        $body = $this->Get($path, $quiet);
+        if ($body === false) {
+            return false;
+        }
+        $doc = $this->Dom($body);
+        if ($doc === null) {
+            return false;
+        }
+        $xp = new DOMXPath($doc);
+        $changed = 0;
+        foreach ($values as $xpath => $value) {
+            $nodes = $xp->query($this->LocalPath($xpath));
+            if ($nodes->length > 0) {
+                $nodes->item(0)->textContent = (string) $value;
+                $changed++;
+            } elseif ($createMissing) {
+                $parts = explode('/', $xpath);
+                $leaf = array_pop($parts);
+                $parent = $xp->query($this->LocalPath(implode('/', $parts)));
+                if ($parent->length > 0) {
+                    $parent->item(0)->appendChild($doc->createElementNS($doc->documentElement->namespaceURI, $leaf, htmlspecialchars((string) $value, ENT_XML1)));
+                    $changed++;
+                }
+            } else {
+                $this->SendDebug('ModifyResource', 'Element not found: ' . $xpath, 0);
+            }
+        }
+        if ($changed === 0) {
+            if (!$quiet) {
+                trigger_error($this->Translate('This setting is not supported by the camera firmware.'), E_USER_WARNING);
+            }
+            return false;
+        }
+        return $this->Put($path, $doc->saveXML(), $quiet) !== false;
+    }
+
+    private function Get(string $path, bool $quiet = false)
+    {
+        return $this->Request('GET', $path, null, $quiet);
+    }
+
+    private function Put(string $path, string $body, bool $quiet = false)
+    {
+        return $this->Request('PUT', $path, $body, $quiet);
+    }
+
+    /** Performs an ISAPI request. Returns the response body or false. */
+    private function Request(string $method, string $path, ?string $body = null, bool $quiet = false)
+    {
+        $host = $this->ReadPropertyString('Host');
+        if ($host === '') {
+            return false;
+        }
+        $https = $this->ReadPropertyBoolean('UseHTTPS');
+        $url = sprintf('%s://%s:%d%s', $https ? 'https' : 'http', $host, $this->ReadPropertyInteger('Port'), $path);
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST  => $method,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPAUTH       => CURLAUTH_DIGEST | CURLAUTH_BASIC,
+            CURLOPT_USERPWD        => $this->ReadPropertyString('Username') . ':' . $this->ReadPropertyString('Password'),
+            CURLOPT_CONNECTTIMEOUT => max(1, $this->ReadPropertyInteger('Timeout')),
+            CURLOPT_TIMEOUT        => max(1, $this->ReadPropertyInteger('Timeout')) + 5,
+            CURLOPT_SSL_VERIFYPEER => $this->ReadPropertyBoolean('VerifySSL'),
+            CURLOPT_SSL_VERIFYHOST => $this->ReadPropertyBoolean('VerifySSL') ? 2 : 0,
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/xml; charset="UTF-8"']
+        ]);
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        }
+
+        $this->SendDebug('Request', $method . ' ' . $path . ($body ? ' ' . $body : ''), 0);
+        $response = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $error = curl_error($ch);
+        curl_close($ch);
+
+        if ($response === false) {
+            $this->SendDebug('Error', $error, 0);
+            $this->SetConnection(false, 200);
+            if (!$quiet) {
+                $this->LogMessage(sprintf($this->Translate('Camera not reachable: %s'), $error), KL_ERROR);
+            }
+            return false;
+        }
+
+        $isText = strpos(ltrim(substr($response, 0, 10)), '<') === 0 || strpos(ltrim(substr($response, 0, 10)), '{') === 0;
+        $this->SendDebug('Response', 'HTTP ' . $code . ': ' . ($isText ? substr($response, 0, 3000) : sprintf('[%d bytes binary]', strlen($response))), 0);
+
+        if ($code === 401) {
+            $this->SetConnection(false, 201);
+            if (!$quiet) {
+                $this->LogMessage($this->Translate('Authentication failed. Check user name and password.'), KL_ERROR);
+            }
+            return false;
+        }
+        $this->SetConnection(true, 102);
+
+        if ($code < 200 || $code >= 300) {
+            if (!$quiet) {
+                $detail = '';
+                if (preg_match('/<statusString>([^<]*)<\/statusString>/', $response, $m)) {
+                    $detail = $m[1];
+                }
+                if (preg_match('/<subStatusCode>([^<]*)<\/subStatusCode>/', $response, $m)) {
+                    $detail .= ' (' . $m[1] . ')';
+                }
+                $this->LogMessage(sprintf('%s %s: HTTP %d %s', $method, $path, $code, $detail), KL_WARNING);
+            }
+            return false;
+        }
+        return $response;
+    }
+
+    private function SetConnection(bool $online, int $status): void
+    {
+        if (@$this->GetIDForIdent('Connected') && $this->GetValue('Connected') !== $online) {
+            $this->SetValue('Connected', $online);
+        }
+        if ($this->GetStatus() !== $status) {
+            $this->SetStatus($status);
+        }
+    }
+
+    private function Dom(string $xml): ?DOMDocument
+    {
+        $doc = new DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+        $ok = $doc->loadXML($xml, LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        if (!$ok || $doc->documentElement === null) {
+            $this->SendDebug('XML', 'Invalid XML', 0);
+            return null;
+        }
+        return $doc;
+    }
+
+    private function XPath(string $xml): ?DOMXPath
+    {
+        $doc = $this->Dom($xml);
+        return $doc === null ? null : new DOMXPath($doc);
+    }
+
+    /** Builds a namespace independent XPath: 'A/b' => //*[local-name()='A']/*[local-name()='b'] */
+    private function LocalPath(string $path): string
+    {
+        $parts = array_map(static function (string $p): string {
+            return "*[local-name()='" . $p . "']";
+        }, explode('/', $path));
+        return '//' . implode('/', $parts);
+    }
+
+    private function Query(DOMXPath $xp, string $path): ?string
+    {
+        $nodes = $xp->query($this->LocalPath($path));
+        return ($nodes !== false && $nodes->length > 0) ? trim($nodes->item(0)->nodeValue) : null;
+    }
+
+    private function NodeValue(DOMXPath $xp, DOMNode $context, string $element): ?string
+    {
+        $nodes = $xp->query("./*[local-name()='" . $element . "']", $context);
+        return ($nodes !== false && $nodes->length > 0) ? trim($nodes->item(0)->nodeValue) : null;
+    }
+
+    private function PtzPath(string $suffix): string
+    {
+        return sprintf('/ISAPI/PTZCtrl/channels/%d%s', $this->Channel(), $suffix);
+    }
+
+    private function Channel(): int
+    {
+        return max(1, $this->ReadPropertyInteger('Channel'));
+    }
+
+    private function CurrentSpeed(): int
+    {
+        $speed = (int) $this->GetValue('Speed');
+        if ($speed <= 0) {
+            $speed = $this->ReadPropertyInteger('DefaultSpeed');
+        }
+        return max(1, min(100, $speed));
+    }
+
+    private function Clamp(int $value): int
+    {
+        return max(-100, min(100, $value));
+    }
+}

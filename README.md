@@ -1,0 +1,99 @@
+# Hikvision PTZ für IP-Symcon
+
+Autor: Zerfasm
+
+Modul zur Steuerung und Einstellung von Hikvision-PTZ-Kameras über die Hikvision-ISAPI.
+Entwickelt für die **DS-2DE4A220IW-DE** (2 MP, 20-fach Zoom, IR, Mini-PTZ), funktioniert aber auch mit anderen Hikvision-PTZ-Domes mit ISAPI.
+
+## Funktionsumfang
+
+| Bereich | Funktionen |
+|---|---|
+| PTZ | Schwenken/Neigen in 8 Richtungen, Zoom, Geschwindigkeit, Fokus nah/fern, Autofokus (One-Push), Blende, Dauerfahrt oder Schrittmodus |
+| Positionen | Presets einlesen, anfahren, speichern, löschen (Profil wird aus der Kamera erzeugt), Grundstellung, Patrouillen 1–8, Muster 1–4 |
+| Absolut | Schwenkwinkel, Neigewinkel und Zoomfaktor lesen und direkt setzen, 3D-Positionierung per Skript |
+| Bild | Helligkeit, Kontrast, Sättigung, Schärfe, Tag/Nacht (Auto/Tag/Nacht/Zeitplan) inkl. Empfindlichkeit, IR-Licht, WDR + Stufe, BLC, HLC + Stufe, 3D-DNR + Stufe, Entnebelung, Bild spiegeln/drehen |
+| Erkennung | Ein/Aus für Bewegung, Linienüberschreitung, Einbruch, Bereichseintritt, Bereichsaustritt, Sabotage |
+| Ereignisse | Empfang per WebHook (Alarmserver der Kamera), Variablen für Bewegung, Linie, Einbruch, Bereich betreten/verlassen, Sabotage, Szenenwechsel, letztes Ereignis + Zeitpunkt, automatisches Zurücksetzen |
+| Medien | Schnappschuss-Bild (auf Anforderung oder zyklisch), RTSP-Livestream (Haupt-/Sub-/Drittstream) |
+| Gerät | Verbindungstest, Modell/Firmware, Online-Status, Neustart |
+
+Einstellungen, die die Firmware nicht anbietet, werden beim Einlesen automatisch ausgeblendet.
+
+## Installation
+
+1. Ordner `SymconHikvision` in das Modulverzeichnis kopieren (z. B. `/var/lib/symcon/modules/` bzw. `C:\ProgramData\Symcon\modules\`) **oder** über *Kern-Instanzen → Modules* ein Git-Repository mit diesem Inhalt hinzufügen.
+2. In der Konsole: *Instanz hinzufügen → Hikvision → HikvisionPTZ*.
+3. IP-Adresse, Benutzer und Passwort eintragen, Übernehmen, dann *Verbindung testen*.
+
+### Kamera vorbereiten (Weboberfläche der Kamera)
+- *Konfiguration → Netzwerk → Erweitert → Integrationsprotokoll*: **ISAPI aktivieren** (bei neuerer Firmware standardmäßig an).
+- Am besten einen eigenen Benutzer (Rolle *Operator*) für IP-Symcon anlegen. Für Bildeinstellungen, Erkennungen und Ereignis-Einrichtung braucht der Benutzer die entsprechenden Rechte („Parameter-Einstellungen“), für die Einrichtung des Alarmservers ggf. *Administrator*.
+- Authentifizierung: Digest (Standard) wird unterstützt, Basic ebenfalls.
+
+## Ereignisse einrichten
+1. Im Panel *Ereignisse* „Ereignisse der Kamera empfangen“ aktivieren, IP-Adresse des IP-Symcon-Servers und Port (Standard 3777) eintragen, Übernehmen.
+2. Aktionsbereich *Ereignisse → Ereignisbenachrichtigung in der Kamera einrichten* klicken. Das Modul trägt den WebHook `/hook/hikptz<InstanzID>` als Alarmserver (HTTP-Host) ein und aktiviert bei allen unterstützten Ereignissen „Überwachungszentrum benachrichtigen“.
+3. Die Erkennungen selbst (Bereiche, Linien, Empfindlichkeit) werden in der Weboberfläche der Kamera gezeichnet. Ein-/Ausschalten geht danach über die Schalter-Variablen.
+4. Über *Bewegungsereignis simulieren* lässt sich die Verarbeitung ohne Kamera prüfen; im Debug-Fenster der Instanz erscheinen alle eingehenden Meldungen.
+
+Hinweis: Bewegungsmeldungen sendet Hikvision nur als „aktiv“. Die Variablen fallen deshalb nach der eingestellten Zeit (Standard 10 s) automatisch auf „Aus“ zurück.
+
+## Variablen und Bedienung
+- **Schwenken/Neigen**: 0 Stopp, 1 hoch, 2 runter, 3 links, 4 rechts, 5–8 diagonal. Im Dauermodus fährt die Kamera bis „Stopp“, im Schrittmodus (Dauer > 0 ms) nur kurz.
+- **Zoom/Fokus/Blende**: −1 / 0 / +1, Fokus 2 = Autofokus.
+- **Preset**: Auswahl fährt das Preset an. Nach dem Speichern/Löschen in der Kamera *Presets einlesen* klicken.
+- **Schwenkwinkel, Neigewinkel, Zoomfaktor**: werden zyklisch gelesen und können direkt gesetzt werden (absolute Positionierung).
+
+## PHP-Befehle (Präfix `HIKPTZ_`)
+
+```php
+HIKPTZ_Move(int $InstanzID, int $Richtung);                   // 0..8
+HIKPTZ_ContinuousMove(int $InstanzID, int $Pan, int $Tilt, int $Zoom);   // -100..100
+HIKPTZ_MomentaryMove(int $InstanzID, int $Pan, int $Tilt, int $Zoom, int $DauerMs);
+HIKPTZ_Stop(int $InstanzID);
+HIKPTZ_Zoom(int $InstanzID, int $Richtung);                   // -1, 0, 1
+HIKPTZ_Focus(int $InstanzID, int $Richtung);                  // -1, 0, 1, 2 = Autofokus
+HIKPTZ_Iris(int $InstanzID, int $Richtung);                   // -1, 0, 1
+HIKPTZ_MoveAbsolute(int $InstanzID, float $Azimut, float $Elevation, float $Zoomfaktor);
+HIKPTZ_Position3D(int $InstanzID, int $X1, int $Y1, int $X2, int $Y2);   // 0..255
+HIKPTZ_GotoPreset(int $InstanzID, int $Preset);
+HIKPTZ_SetPreset(int $InstanzID, int $Preset, string $Name);
+HIKPTZ_DeletePreset(int $InstanzID, int $Preset);
+HIKPTZ_ReadPresets(int $InstanzID);                           // array [id => name]
+HIKPTZ_GotoHome(int $InstanzID);  HIKPTZ_SetHome(int $InstanzID);
+HIKPTZ_StartPatrol(int $InstanzID, int $Nr);  HIKPTZ_StopPatrol(int $InstanzID, int $Nr);
+HIKPTZ_RunPattern(int $InstanzID, int $Nr);   HIKPTZ_StopPattern(int $InstanzID, int $Nr);
+HIKPTZ_SetImageSetting(int $InstanzID, string $Ident, int $Wert);   // z. B. 'Brightness', 70 / 'DayNight', 2
+HIKPTZ_ReadImageSettings(int $InstanzID);
+HIKPTZ_SetDetection(int $InstanzID, string $Ident, bool $Aktiv);    // z. B. 'DetectLine', true
+HIKPTZ_UpdateStatus(int $InstanzID);
+HIKPTZ_UpdateSnapshot(int $InstanzID);
+HIKPTZ_GetStreamURL(int $InstanzID);
+HIKPTZ_GetDeviceInfo(int $InstanzID);
+HIKPTZ_Reboot(int $InstanzID);
+```
+
+Beispiel: Bei Bewegung im Garten auf Preset 2 schwenken und ein Bild aufnehmen
+
+```php
+HIKPTZ_GotoPreset(12345, 2);
+IPS_Sleep(3000);
+HIKPTZ_UpdateSnapshot(12345);
+```
+
+Beispiel: Nachts Nachtmodus erzwingen, morgens zurück auf Automatik
+
+```php
+HIKPTZ_SetImageSetting(12345, 'DayNight', 2);   // 0 Auto, 1 Tag, 2 Nacht, 3 Zeitplan
+```
+
+## Fehlersuche
+- **Status „Anmeldung fehlgeschlagen“**: Benutzer/Passwort prüfen. Nach mehreren Fehlversuchen sperrt Hikvision die IP für einige Minuten.
+- **„Diese Einstellung wird von der Kamera-Firmware nicht unterstützt“** bzw. HTTP 400/403 im Meldungsfenster: Funktion fehlt in der Firmware oder dem Benutzer fehlen Rechte.
+- Das Debug-Fenster der Instanz zeigt jede ISAPI-Anfrage und -Antwort.
+- Neigewinkel: Die Kamera meldet den Winkel in ihrer eigenen Zählweise (0° = waagerecht). Wenn sich die Richtung bei Ihrer Montage umgekehrt anfühlt, das Vorzeichen beim Setzen anpassen.
+
+## Voraussetzungen
+- IP-Symcon ab 6.0
+- Kamera mit ISAPI (Hikvision-Firmware V5.x)

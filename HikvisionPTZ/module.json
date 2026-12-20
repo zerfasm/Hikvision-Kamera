@@ -1,0 +1,15 @@
+{
+    "id": "{3EA937A7-E47C-400F-87E1-3785DE78AF28}",
+    "name": "HikvisionPTZ",
+    "type": 3,
+    "vendor": "Hikvision",
+    "aliases": [
+        "Hikvision PTZ Kamera",
+        "DS-2DE4A220IW-DE"
+    ],
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "HIKPTZ",
+    "url": ""
+}

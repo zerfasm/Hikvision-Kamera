@@ -1,0 +1,12 @@
+{
+    "id": "{E80F5EBF-6984-4966-84C2-CF922A2A6D3B}",
+    "author": "Zerfasm",
+    "name": "Hikvision PTZ",
+    "url": "",
+    "compatibility": {
+        "version": "6.0"
+    },
+    "version": "1.0",
+    "build": 1,
+    "date": 1797724800
+}

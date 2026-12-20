@@ -1,0 +1,149 @@
+{
+    "elements": [
+        {
+            "type": "ExpansionPanel",
+            "caption": "Connection",
+            "expanded": true,
+            "items": [
+                { "type": "ValidationTextBox", "name": "Host", "caption": "Camera IP address / host name" },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        { "type": "NumberSpinner", "name": "Port", "caption": "HTTP(S) port", "minimum": 1, "maximum": 65535 },
+                        { "type": "CheckBox", "name": "UseHTTPS", "caption": "Use HTTPS" },
+                        { "type": "CheckBox", "name": "VerifySSL", "caption": "Verify certificate" }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        { "type": "ValidationTextBox", "name": "Username", "caption": "User name" },
+                        { "type": "PasswordTextBox", "name": "Password", "caption": "Password" }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        { "type": "NumberSpinner", "name": "Channel", "caption": "Video channel", "minimum": 1, "maximum": 16 },
+                        { "type": "NumberSpinner", "name": "Timeout", "caption": "Timeout", "suffix": "s", "minimum": 1, "maximum": 30 }
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Control",
+            "items": [
+                { "type": "HorizontalSlider", "name": "DefaultSpeed", "caption": "Default PTZ speed (%)", "minimum": 1, "maximum": 100 },
+                { "type": "NumberSpinner", "name": "StepDuration", "caption": "Step mode: movement duration per click (0 = continuous until stop)", "suffix": "ms", "minimum": 0, "maximum": 5000 },
+                { "type": "NumberSpinner", "name": "UpdateInterval", "caption": "Status update interval (0 = off)", "suffix": "s", "minimum": 0, "maximum": 3600 },
+                { "type": "CheckBox", "name": "EnableImageSettings", "caption": "Create variables for image settings" },
+                { "type": "CheckBox", "name": "EnableDetectionSwitches", "caption": "Create switches for detections (motion, line crossing, intrusion ...)" }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Image and live stream",
+            "items": [
+                { "type": "CheckBox", "name": "CreateSnapshot", "caption": "Create snapshot image" },
+                { "type": "NumberSpinner", "name": "SnapshotInterval", "caption": "Snapshot refresh interval (0 = only on request)", "suffix": "s", "minimum": 0, "maximum": 3600 },
+                { "type": "CheckBox", "name": "CreateStream", "caption": "Create RTSP live stream media" },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Select", "name": "StreamChannel", "caption": "Stream",
+                            "options": [
+                                { "caption": "Main stream (01)", "value": 1 },
+                                { "caption": "Sub stream (02)", "value": 2 },
+                                { "caption": "Third stream (03)", "value": 3 }
+                            ]
+                        },
+                        { "type": "NumberSpinner", "name": "RTSPPort", "caption": "RTSP port", "minimum": 1, "maximum": 65535 }
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "EventPanel",
+            "caption": "Events (alarm server / WebHook)",
+            "items": [
+                { "type": "CheckBox", "name": "EnableEvents", "caption": "Receive events from the camera" },
+                { "type": "Label", "name": "HookInfo", "caption": "WebHook" },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        { "type": "ValidationTextBox", "name": "SymconHost", "caption": "IP address of the IP-Symcon server" },
+                        { "type": "NumberSpinner", "name": "SymconPort", "caption": "IP-Symcon port", "minimum": 1, "maximum": 65535 }
+                    ]
+                },
+                { "type": "NumberSpinner", "name": "EventResetTime", "caption": "Reset event variables after", "suffix": "s", "minimum": 1, "maximum": 3600 },
+                { "type": "CheckBox", "name": "CheckEventSource", "caption": "Only accept events from the camera's IP address" }
+            ]
+        }
+    ],
+    "actions": [
+        {
+            "type": "RowLayout",
+            "items": [
+                { "type": "Button", "caption": "Test connection", "onClick": "HIKPTZ_TestConnection($id);" },
+                { "type": "Button", "caption": "Read presets", "onClick": "$p = HIKPTZ_ReadPresets($id); echo count($p) . ' Presets';" },
+                { "type": "Button", "caption": "Read image settings", "onClick": "echo HIKPTZ_ReadImageSettings($id) ? 'OK' : 'Error';" },
+                { "type": "Button", "caption": "Read detections", "onClick": "HIKPTZ_ReadDetectionSettings($id); echo 'OK';" }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "PTZ test",
+            "items": [
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        { "type": "Button", "caption": "◀", "onClick": "HIKPTZ_MomentaryMove($id, -50, 0, 0, 500);" },
+                        { "type": "Button", "caption": "▲", "onClick": "HIKPTZ_MomentaryMove($id, 0, 50, 0, 500);" },
+                        { "type": "Button", "caption": "▼", "onClick": "HIKPTZ_MomentaryMove($id, 0, -50, 0, 500);" },
+                        { "type": "Button", "caption": "▶", "onClick": "HIKPTZ_MomentaryMove($id, 50, 0, 0, 500);" },
+                        { "type": "Button", "caption": "Zoom +", "onClick": "HIKPTZ_MomentaryMove($id, 0, 0, 50, 500);" },
+                        { "type": "Button", "caption": "Zoom −", "onClick": "HIKPTZ_MomentaryMove($id, 0, 0, -50, 500);" },
+                        { "type": "Button", "caption": "Stop", "onClick": "HIKPTZ_Stop($id);" },
+                        { "type": "Button", "caption": "Autofocus", "onClick": "HIKPTZ_Focus($id, 2);" },
+                        { "type": "Button", "caption": "Home position", "onClick": "HIKPTZ_GotoHome($id);" }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        { "type": "NumberSpinner", "name": "NewPresetID", "caption": "Preset no.", "minimum": 1, "maximum": 300, "value": 1 },
+                        { "type": "ValidationTextBox", "name": "NewPresetName", "caption": "Preset name", "value": "" },
+                        { "type": "Button", "caption": "Save current position as preset", "onClick": "echo HIKPTZ_SetPreset($id, $NewPresetID, $NewPresetName) ? 'OK' : 'Error';" },
+                        { "type": "Button", "caption": "Delete preset", "confirm": "Really delete this preset?", "onClick": "echo HIKPTZ_DeletePreset($id, $NewPresetID) ? 'OK' : 'Error';" }
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Events",
+            "items": [
+                { "type": "Label", "caption": "Sets the alarm server on the camera to this instance's WebHook and enables 'Notify surveillance center' for the supported events." },
+                { "type": "Button", "caption": "Set up event notification on the camera", "onClick": "HIKPTZ_SetupEventNotification($id);" },
+                { "type": "Button", "caption": "Simulate motion event", "onClick": "HIKPTZ_SimulateEvent($id, 'VMD'); echo 'OK';" }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Device",
+            "items": [
+                { "type": "Button", "caption": "Set current position as home position", "onClick": "echo HIKPTZ_SetHome($id) ? 'OK' : 'Error';" },
+                { "type": "Button", "caption": "Reboot camera", "confirm": "Really reboot the camera?", "onClick": "echo HIKPTZ_Reboot($id) ? 'OK' : 'Error';" }
+            ]
+        }
+    ],
+    "status": [
+        { "code": 102, "icon": "active", "caption": "Camera connected" },
+        { "code": 104, "icon": "inactive", "caption": "Please enter the camera's IP address" },
+        { "code": 200, "icon": "error", "caption": "Camera not reachable" },
+        { "code": 201, "icon": "error", "caption": "Authentication failed (user name/password)" }
+    ]
+}
