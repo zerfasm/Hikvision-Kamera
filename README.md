@@ -10,11 +10,13 @@ Entwickelt für die **DS-2DE4A220IW-DE** (2 MP, 20-fach Zoom, IR, Mini-PTZ), fun
 | Bereich | Funktionen |
 |---|---|
 | PTZ | Schwenken/Neigen in 8 Richtungen, Zoom, Geschwindigkeit, Fokus nah/fern, Autofokus (One-Push), Blende, Dauerfahrt oder Schrittmodus |
-| Positionen | Presets einlesen, anfahren, speichern, löschen (Profil wird aus der Kamera erzeugt), Grundstellung, Patrouillen 1–8, Muster 1–4 |
+| Positionen | Park-Aktion (Rückkehr auf ein Preset nach X Sekunden), Presets einlesen, anfahren, speichern, löschen (Profil wird aus der Kamera erzeugt), Grundstellung, Patrouillen 1–8, Muster 1–4 |
 | Absolut | Schwenkwinkel, Neigewinkel und Zoomfaktor lesen und direkt setzen, 3D-Positionierung per Skript |
-| Bild | Helligkeit, Kontrast, Sättigung, Schärfe, Tag/Nacht (Auto/Tag/Nacht/Zeitplan) inkl. Empfindlichkeit, IR-Licht bzw. IR-Helligkeitsgrenze, Netzfrequenz, Belichtungsmodus, Shutter-Limit, Weißabgleich, EIS, DSS, Fokusmodus, WDR + Stufe, BLC, HLC + Stufe, 3D-DNR + Stufe, Entnebelung, Bild spiegeln/drehen |
+| Bild | Helligkeit, Kontrast, Sättigung, Schärfe, Tag/Nacht (Auto/Tag/Nacht/Zeitplan) inkl. Empfindlichkeit, IR-Licht bzw. IR-Helligkeitsgrenze, Smart IR (wird automatisch gesucht, nur sichtbar wenn die Firmware es anbietet), Netzfrequenz, Belichtungsmodus, Shutter-Limit, Weißabgleich, EIS, DSS, Fokusmodus, WDR + Stufe, BLC, HLC + Stufe, 3D-DNR + Stufe, Entnebelung, Bild spiegeln/drehen |
 | Erkennung | Ein/Aus für Bewegung, Linienüberschreitung, Einbruch, Bereichseintritt, Bereichsaustritt, Sabotage |
-| Ereignisse | Empfang per WebHook (Alarmserver der Kamera), Variablen für Bewegung, Linie, Einbruch, Bereich betreten/verlassen, Sabotage, Szenenwechsel, letztes Ereignis + Zeitpunkt, automatisches Zurücksetzen |
+| Ereignisse | Schnappschuss automatisch bei Alarmbeginn, Empfang per WebHook (Alarmserver der Kamera), Variablen für Bewegung, Linie, Einbruch, Bereich betreten/verlassen, Sabotage, Szenenwechsel, letztes Ereignis + Zeitpunkt, automatisches Zurücksetzen |
+| Scharfschaltung | Schalter „Scharf“ schaltet die ausgewählten Erkennungen gemeinsam ein/aus (z. B. per Anwesenheit) |
+| Aufnahme | Aufnahme bei Alarm auf SD-Karte oder NAS der Kamera (Start durch IP-Symcon, Stopp nach einstellbarer Zeit nach dem letzten Ereignis), manueller Aufnahme-Schalter, NAS (NFS/SMB) eintragen und formatieren, Speicherstatus und freier Platz |
 | Medien | Live-Ansicht als HTML-Box mit festem 16:9-Seitenverhältnis, Schnappschuss-Bild (auf Anforderung oder zyklisch), RTSP-Livestream (Haupt-/Sub-/Drittstream) |
 | Gerät | Verbindungstest, Modell/Firmware, Online-Status, Neustart |
 
@@ -76,6 +78,12 @@ HIKPTZ_UpdateSnapshot(int $InstanzID);
 HIKPTZ_GetStreamURL(int $InstanzID);
 HIKPTZ_ConfigureStream(int $InstanzID, int $Stream, int $Breite, int $Hoehe);   // 1 Haupt-, 2 Substream
 HIKPTZ_GetDeviceInfo(int $InstanzID);
+HIKPTZ_SetParkAction(int $InstanzID, bool $Aktiv, int $Sekunden, int $Preset);
+HIKPTZ_SetSmartIR(int $InstanzID, bool $Aktiv);
+HIKPTZ_SetArmed(int $InstanzID, bool $Scharf);
+HIKPTZ_StartRecording(int $InstanzID);  HIKPTZ_StopRecording(int $InstanzID);
+HIKPTZ_ReadStorage(int $InstanzID);
+HIKPTZ_ShowRaw(int $InstanzID, string $Pfade);   // Diagnose, nur lesen
 HIKPTZ_Reboot(int $InstanzID);
 ```
 
@@ -96,6 +104,14 @@ HIKPTZ_SetImageSetting(12345, 'DayNight', 2);   // 0 Auto, 1 Tag, 2 Nacht, 3 Zei
 ## Live-Ansicht (unverzerrt)
 Die Variable **„Live-Ansicht“** (HTML-Box) zeigt das Kamerabild immer im eingestellten Seitenverhältnis (Standard 16:9), egal wie groß die Kachel ist. Das Bild wird über den WebHook der Instanz geladen und standardmäßig jede Sekunde erneuert (einstellbar ab 200 ms). Der Zugriff ist durch ein zufälliges Token geschützt, die Zugangsdaten der Kamera gelangen nicht in den Browser.
 Das Medienobjekt „Livestream“ (RTSP) bleibt zusätzlich erhalten. Die Visualisierung zieht es aber auf die Kachelgröße, deshalb ist es nur in einer Kachel mit passendem Format unverzerrt.
+
+## Aufnahme auf NAS einrichten
+1. Auf dem NAS eine Freigabe anlegen (NFS: Schreibrecht für die IP der Kamera; SMB: eigener Benutzer). Hikvision braucht eine **leere** Freigabe.
+2. Im Panel *Scharfschaltung und Aufnahme* IP-Adresse, Pfad (z. B. `/volume1/kamera`), Protokoll und ggf. Benutzer eintragen, Übernehmen.
+3. Aktionsbereich *Aufnahme und NAS*: „NAS in der Kamera eintragen“, danach einmal „NAS formatieren“ (bereitet nur die Kamera-Freigabe vor). Der Speicherstatus muss danach „OK“ zeigen.
+4. „Testaufnahme“ klicken und die Aufnahme in der Weboberfläche der Kamera unter *Wiedergabe* prüfen.
+
+Hinweis: Weil IP-Symcon die Aufnahme startet, beginnt sie mit dem Alarm (keine Voralarm-Sekunden). Wer Voralarm braucht, stellt in der Kamera unter *Speicher → Zeitplan* „Ereignis“-Aufnahme mit Vorlaufzeit ein.
 
 ## Fehlersuche
 - **Livebild verzerrt/gestaucht**: Der Substream steht ab Werk oft auf 704 x 576 oder 640 x 480 (4:3), der Sensor liefert aber 16:9. Im Aktionsbereich *Gerät* auf „Substream 640 x 360“ klicken (stellt auch H.264 ein) oder in der Kamera unter *Video/Audio* eine 16:9-Auflösung wählen. Bietet die Kamera keine an, den Hauptstream (1920 x 1080) nutzen.

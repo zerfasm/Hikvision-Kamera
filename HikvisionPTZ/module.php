@@ -65,6 +65,16 @@ class HikvisionPTZ extends IPSModule
         'DetectTamper'    => ['/ISAPI/System/Video/inputs/channels/%d/tamperDetection', 'TamperDetection/enabled']
     ];
 
+    // Possible locations of "smart IR / smart supplement light" depending on firmware
+    private const SMART_IR_CANDIDATES = [
+        '/ISAPI/Image/channels/%d/IrLight',
+        '/ISAPI/Image/channels/%d/SmartIR',
+        '/ISAPI/Image/channels/%d/smartIR',
+        '/ISAPI/Image/channels/%d/supplementLight',
+        '/ISAPI/Image/channels/%d/SupplementLight',
+        '/ISAPI/Image/channels/%d'
+    ];
+
     // Simple image settings: ident => [sub resource, XPath, kind, enum map]
     private const IMAGE_SETTINGS = [
         'Brightness'          => ['color', 'Color/brightnessLevel', 'int', null],
@@ -146,10 +156,32 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterAttributeString('Presets', '[]');
         $this->RegisterAttributeString('EventTimes', '{}');
         $this->RegisterAttributeString('LiveToken', '');
+        $this->RegisterAttributeString('SmartIR', '');
+        $this->RegisterPropertyBoolean('SnapshotOnEvent', true);
 
         $this->RegisterTimer('Update', 0, 'HIKPTZ_UpdateStatus($_IPS[\'TARGET\']);');
         $this->RegisterTimer('Snapshot', 0, 'HIKPTZ_UpdateSnapshot($_IPS[\'TARGET\']);');
         $this->RegisterTimer('EventReset', 0, 'HIKPTZ_ResetEvents($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('RecordStop', 0, 'HIKPTZ_StopRecording($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('Storage', 0, 'HIKPTZ_ReadStorage($_IPS[\'TARGET\']);');
+
+        // Arming
+        $this->RegisterPropertyBoolean('ArmDetectMotion', false);
+        $this->RegisterPropertyBoolean('ArmDetectLine', true);
+        $this->RegisterPropertyBoolean('ArmDetectIntrusion', true);
+        $this->RegisterPropertyBoolean('ArmDetectEntrance', false);
+        $this->RegisterPropertyBoolean('ArmDetectExit', false);
+        $this->RegisterPropertyBoolean('ArmDetectTamper', false);
+
+        // Recording / NAS
+        $this->RegisterPropertyBoolean('RecordOnAlarm', true);
+        $this->RegisterPropertyBoolean('RecordOnlyWhenArmed', true);
+        $this->RegisterPropertyInteger('RecordDuration', 30);
+        $this->RegisterPropertyString('NASAddress', '');
+        $this->RegisterPropertyString('NASPath', '');
+        $this->RegisterPropertyString('NASType', 'NFS');
+        $this->RegisterPropertyString('NASUser', '');
+        $this->RegisterPropertyString('NASPassword', '');
     }
 
     public function Destroy()
@@ -198,6 +230,7 @@ class HikvisionPTZ extends IPSModule
 
         $this->UpdateLiveView();
 
+        $this->SetTimerInterval('Storage', 600 * 1000);
         $this->SetTimerInterval('Update', max(0, $this->ReadPropertyInteger('UpdateInterval')) * 1000);
         $this->SetTimerInterval('Snapshot', $this->ReadPropertyBoolean('CreateSnapshot') ? max(0, $this->ReadPropertyInteger('SnapshotInterval')) * 1000 : 0);
 
@@ -205,8 +238,11 @@ class HikvisionPTZ extends IPSModule
         if ($this->ReadDeviceInfo()) {
             $this->ReadPresets();
             $this->UpdateStatus();
+            $this->ReadParkAction();
+            $this->ReadStorage();
             if ($this->ReadPropertyBoolean('EnableImageSettings')) {
                 $this->ReadImageSettings();
+                $this->DiscoverSmartIR();
             }
             if ($this->ReadPropertyBoolean('EnableDetectionSwitches')) {
                 $this->ReadDetectionSettings();
@@ -300,6 +336,28 @@ class HikvisionPTZ extends IPSModule
                 return;
             case 'Snapshot':
                 $this->UpdateSnapshot();
+                return;
+            case 'Armed':
+                $this->SetArmed((bool) $Value);
+                return;
+            case 'Recording':
+                if ($Value) {
+                    $this->StartRecording();
+                } else {
+                    $this->StopRecording();
+                }
+                return;
+            case 'SmartIR':
+                $this->SetSmartIR((bool) $Value);
+                return;
+            case 'ParkEnabled':
+                $this->SetParkAction((bool) $Value, $this->GetValue('ParkTime'), $this->GetValue('ParkPreset'));
+                return;
+            case 'ParkTime':
+                $this->SetParkAction($this->GetValue('ParkEnabled'), (int) $Value, $this->GetValue('ParkPreset'));
+                return;
+            case 'ParkPreset':
+                $this->SetParkAction($this->GetValue('ParkEnabled'), $this->GetValue('ParkTime'), (int) $Value);
                 return;
         }
 
@@ -704,6 +762,253 @@ class HikvisionPTZ extends IPSModule
         }
     }
 
+    // ------------------------------------------------------------------
+    // Arming
+    // ------------------------------------------------------------------
+
+    /** Arms/disarms: switches all detections selected in the configuration on or off together. */
+    public function SetArmed(bool $Armed): bool
+    {
+        $failed = [];
+        foreach (array_keys(self::DETECTIONS) as $ident) {
+            if (!$this->ReadPropertyBoolean('Arm' . $ident)) {
+                continue;
+            }
+            if (!$this->SetDetection($ident, $Armed)) {
+                $failed[] = $ident;
+            }
+        }
+        $this->SetValue('Armed', $Armed);
+        if (!$Armed && $this->GetValue('Recording')) {
+            $this->StopRecording();
+        }
+        if (count($failed) > 0) {
+            $this->LogMessage(sprintf($this->Translate('Arming: these detections could not be switched: %s'), implode(', ', $failed)), KL_WARNING);
+            return false;
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------
+    // Recording & storage
+    // ------------------------------------------------------------------
+
+    public function StartRecording(): bool
+    {
+        $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/start/tracks/%d01', $this->Channel()), '') !== false;
+        if ($ok) {
+            $this->SetValue('Recording', true);
+            $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
+        }
+        return $ok;
+    }
+
+    public function StopRecording(): bool
+    {
+        $this->SetTimerInterval('RecordStop', 0);
+        $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/stop/tracks/%d01', $this->Channel()), '', true) !== false;
+        $this->SetValue('Recording', false);
+        return $ok;
+    }
+
+    /** Reads status and free space of SD card / NAS. */
+    public function ReadStorage(): bool
+    {
+        $body = $this->Get('/ISAPI/ContentMgmt/Storage', true);
+        $xp = $body === false ? null : $this->XPath($body);
+        $this->SetHiddenIfExists('StorageStatus', $xp === null);
+        $this->SetHiddenIfExists('StorageFree', $xp === null);
+        if ($xp === null) {
+            return false;
+        }
+        $parts = [];
+        $free = 0.0;
+        foreach (['hdd' => 'SD', 'nas' => 'NAS'] as $element => $label) {
+            foreach ($xp->query($this->LocalPath($element)) as $node) {
+                $status = (string) $this->NodeValue($xp, $node, 'status');
+                if ($status === '') {
+                    continue;
+                }
+                $parts[] = $label . ' ' . $this->NodeValue($xp, $node, 'id') . ': ' . $this->StorageStatusText($status);
+                $free += (float) $this->NodeValue($xp, $node, 'freeSpace');
+            }
+        }
+        $this->SetValue('StorageStatus', count($parts) > 0 ? implode(', ', $parts) : $this->Translate('No storage'));
+        $this->SetValue('StorageFree', round($free / 1024, 1)); // camera reports MB
+        return true;
+    }
+
+    private function StorageStatusText(string $status): string
+    {
+        $map = [
+            'ok' => 'OK', 'unformatted' => 'Not formatted', 'formating' => 'Formatting', 'formatting' => 'Formatting',
+            'error' => 'Error', 'abnormal' => 'Error', 'offline' => 'Offline', 'idle' => 'OK', 'full' => 'Full',
+            'readonly' => 'Read only', 'mismatch' => 'Mismatch', 'notexist' => 'Not available'
+        ];
+        return $this->Translate($map[strtolower($status)] ?? $status);
+    }
+
+    /** Enters the NAS from the configuration into the camera (slot 1). */
+    public function SetupNAS(): void
+    {
+        $address = $this->ReadPropertyString('NASAddress');
+        $share = $this->ReadPropertyString('NASPath');
+        if ($address === '' || $share === '') {
+            echo $this->Translate('Please enter NAS address and path first and apply the changes.');
+            return;
+        }
+        $type = $this->ReadPropertyString('NASType') === 'SMB' ? 'SMB/CIFS' : 'NFS';
+        $isIP = filter_var($address, FILTER_VALIDATE_IP) !== false;
+        $values = [
+            'nas/addressingFormatType' => $isIP ? 'ipaddress' : 'hostname',
+            ($isIP ? 'nas/ipAddress' : 'nas/hostName') => $address,
+            'nas/path'      => $share,
+            'nas/mountType' => $type
+        ];
+        if ($type === 'SMB/CIFS') {
+            $values['nas/userName'] = $this->ReadPropertyString('NASUser');
+            $values['nas/password'] = $this->ReadPropertyString('NASPassword');
+        }
+        $path = '/ISAPI/ContentMgmt/Storage/nas/1';
+        $ok = $this->ModifyResource($path, $values, true, true);
+        if (!$ok) {
+            $e = static function (string $v): string {
+                return htmlspecialchars($v, ENT_XML1);
+            };
+            $xml = sprintf('<nas version="2.0" xmlns="%s"><id>1</id><addressingFormatType>%s</addressingFormatType>%s<path>%s</path><mountType>%s</mountType>%s</nas>',
+                self::XMLNS, $isIP ? 'ipaddress' : 'hostname',
+                $isIP ? '<ipAddress>' . $e($address) . '</ipAddress>' : '<hostName>' . $e($address) . '</hostName>',
+                $e($share), $type,
+                $type === 'SMB/CIFS' ? '<userName>' . $e($this->ReadPropertyString('NASUser')) . '</userName><password>' . $e($this->ReadPropertyString('NASPassword')) . '</password>' : '');
+            $ok = $this->Put($path, $xml) !== false;
+        }
+        sleep(3);
+        $this->ReadStorage();
+        echo $ok
+            ? $this->Translate('NAS entered in the camera.') . "\n" . $this->Translate('Storage') . ': ' . $this->GetValue('StorageStatus') . "\n\n" . $this->Translate('If the status is "Not formatted", format the NAS once with the button "Format NAS".')
+            : $this->Translate('The camera rejected the NAS. See the message log for details.');
+    }
+
+    /** Formats the NAS storage of the camera (deletes the camera's recordings on the share). */
+    public function FormatNAS(): void
+    {
+        $body = $this->Get('/ISAPI/ContentMgmt/Storage', true);
+        $id = null;
+        if ($body !== false && preg_match('/<nas(?:\s[^>]*)?>.*?<id>(\d+)<\/id>/s', $body, $m)) {
+            $id = (int) $m[1];
+        }
+        if ($id === null) {
+            echo $this->Translate('No NAS found in the camera.');
+            return;
+        }
+        $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/Storage/hdd/%d/format', $id), '') !== false;
+        echo $ok ? $this->Translate('Formatting started. This can take a few minutes.') : $this->Translate('Formatting failed. See the message log for details.');
+    }
+
+    // ------------------------------------------------------------------
+    // Smart IR
+    // ------------------------------------------------------------------
+
+    /** Searches the camera for a smart IR switch. Returns true if one was found. */
+    public function DiscoverSmartIR(): bool
+    {
+        $found = null;
+        foreach (self::SMART_IR_CANDIDATES as $candidate) {
+            $path = sprintf($candidate, $this->Channel());
+            $body = $this->Get($path, true);
+            if ($body === false) {
+                continue;
+            }
+            // e.g. <SmartIR><enabled>true</enabled></SmartIR>, <SmartSupplementLight><enabled>..</enabled>
+            if (preg_match('/<((?:\w*:)?\w*[Ss]mart\w*)(?:\s[^>]*)?>\s*<enabled>\s*(true|false)\s*<\/enabled>/', $body, $m)) {
+                $container = preg_replace('/^\w*:/', '', $m[1]);
+                $found = ['path' => $path, 'xpath' => $container . '/enabled', 'value' => $m[2] === 'true'];
+                break;
+            }
+            // e.g. <smartIREnabled>true</smartIREnabled>, <SmartIR>true</SmartIR>
+            if (preg_match('/<(\w*[Ss]mart\w*)>\s*(true|false)\s*<\/\1>/', $body, $m)) {
+                $found = ['path' => $path, 'xpath' => $m[1], 'value' => $m[2] === 'true'];
+                break;
+            }
+            // e.g. <SmartIR><mode>auto|close</mode></SmartIR>
+            if (preg_match('/<(\w*[Ss]mart\w*)(?:\s[^>]*)?>\s*<mode>\s*(\w+)\s*<\/mode>/', $body, $m)) {
+                $found = ['path' => $path, 'xpath' => $m[1] . '/mode', 'value' => $m[2] !== 'close', 'on' => $m[2] !== 'close' ? $m[2] : 'auto', 'off' => 'close'];
+                break;
+            }
+        }
+        $this->WriteAttributeString('SmartIR', $found === null ? '' : json_encode($found));
+        $this->SendDebug('SmartIR', $found === null ? 'not found' : json_encode($found), 0);
+        $this->SetHiddenIfExists('SmartIR', $found === null);
+        if ($found !== null && @$this->GetIDForIdent('SmartIR')) {
+            $this->SetValue('SmartIR', $found['value']);
+        }
+        return $found !== null;
+    }
+
+    public function SetSmartIR(bool $Enabled): bool
+    {
+        $info = json_decode($this->ReadAttributeString('SmartIR'), true);
+        if (!is_array($info)) {
+            trigger_error($this->Translate('Smart IR is not offered by this camera firmware.'), E_USER_WARNING);
+            return false;
+        }
+        $value = isset($info['on']) ? ($Enabled ? $info['on'] : $info['off']) : ($Enabled ? 'true' : 'false');
+        $ok = $this->ModifyResource($info['path'], [$info['xpath'] => $value]);
+        if ($ok) {
+            $this->SetValue('SmartIR', $Enabled);
+        }
+        return $ok;
+    }
+
+    // ------------------------------------------------------------------
+    // Park action
+    // ------------------------------------------------------------------
+
+    /** Reads the park action (camera returns to a preset after a time without operation). */
+    public function ReadParkAction(): bool
+    {
+        $body = $this->Get($this->PtzPath('/parkaction'), true);
+        $xp = $body === false ? null : $this->XPath($body);
+        $enabled = $xp === null ? null : $this->Query($xp, 'ParkAction/enabled');
+        foreach (['ParkEnabled', 'ParkTime', 'ParkPreset'] as $ident) {
+            $this->SetHiddenIfExists($ident, $enabled === null);
+        }
+        if ($enabled === null) {
+            return false;
+        }
+        $this->SetValue('ParkEnabled', strtolower($enabled) === 'true');
+        $this->SetValue('ParkTime', (int) $this->Query($xp, 'ParkAction/Parktime'));
+        if (strtolower((string) $this->Query($xp, 'ParkAction/Action/ActionType')) === 'preset') {
+            $this->SetValue('ParkPreset', (int) $this->Query($xp, 'ParkAction/Action/ActionNum'));
+        }
+        return true;
+    }
+
+    /** Park action: after $Seconds without operation the camera moves to preset $Preset. */
+    public function SetParkAction(bool $Enabled, int $Seconds, int $Preset): bool
+    {
+        $Seconds = max(5, min(720, $Seconds));
+        $values = ['ParkAction/enabled' => $Enabled ? 'true' : 'false', 'ParkAction/Parktime' => (string) $Seconds];
+        if ($Preset > 0) {
+            $values['ParkAction/Action/ActionType'] = 'preset';
+            $values['ParkAction/Action/ActionNum'] = (string) $Preset;
+        }
+        $ok = $this->ModifyResource($this->PtzPath('/parkaction'), $values, true);
+        if (!$ok) {
+            $xml = sprintf('<ParkAction version="2.0" xmlns="%s"><enabled>%s</enabled><Parktime>%d</Parktime><Action><ActionType>preset</ActionType><ActionNum>%d</ActionNum></Action></ParkAction>',
+                self::XMLNS, $Enabled ? 'true' : 'false', $Seconds, max(1, $Preset));
+            $ok = $this->Put($this->PtzPath('/parkaction'), $xml) !== false;
+        }
+        if ($ok) {
+            $this->SetValue('ParkEnabled', $Enabled);
+            $this->SetValue('ParkTime', $Seconds);
+            if ($Preset > 0) {
+                $this->SetValue('ParkPreset', $Preset);
+            }
+        }
+        return $ok;
+    }
+
     /** Diagnostics: shows the raw XML of any ISAPI path (GET only, changes nothing). */
     public function ShowRaw(string $Path): void
     {
@@ -852,7 +1157,7 @@ class HikvisionPTZ extends IPSModule
             }
         }
         $ok = $this->ModifyResource(sprintf($path, $this->Channel()), [$xpath => $Enabled ? 'true' : 'false']);
-        if ($ok) {
+        if ($ok && @$this->GetIDForIdent($Ident)) {
             $this->SetValue($Ident, $Enabled);
         }
         return $ok;
@@ -1137,7 +1442,24 @@ HTML;
             return;
         }
         $ident = self::EVENT_MAP[$key];
+        $wasActive = (bool) $this->GetValue($ident);
         $this->SetValue($ident, $active);
+
+        // Picture of the moment of the alarm (only on the rising edge, cameras repeat events every second)
+        if ($active && !$wasActive && $this->ReadPropertyBoolean('SnapshotOnEvent') && $this->ReadPropertyBoolean('CreateSnapshot')) {
+            $this->UpdateSnapshot();
+        }
+
+        // Recording on alarm: started by IP-Symcon, stopped after the configured time (extended by further events)
+        if ($active && $this->ReadPropertyBoolean('RecordOnAlarm')
+            && (!$this->ReadPropertyBoolean('RecordOnlyWhenArmed') || $this->GetValue('Armed'))) {
+            if (!$this->GetValue('Recording')) {
+                $this->StartRecording();
+            }
+            if ($this->GetValue('Recording')) {
+                $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
+            }
+        }
 
         $times = json_decode($this->ReadAttributeString('EventTimes'), true) ?: [];
         if ($active) {
@@ -1266,6 +1588,18 @@ HTML;
         $this->MaintainVariable('Home', $this->Translate('Home position'), VARIABLETYPE_INTEGER, 'HIKPTZ.Home', 21, true);
         $this->MaintainVariable('Patrol', $this->Translate('Patrol'), VARIABLETYPE_INTEGER, 'HIKPTZ.Patrol', 22, true);
         $this->MaintainVariable('Pattern', $this->Translate('Pattern'), VARIABLETYPE_INTEGER, 'HIKPTZ.Pattern', 23, true);
+        $this->MaintainVariable('Armed', $this->Translate('Armed'), VARIABLETYPE_BOOLEAN, 'HIKPTZ.Armed', 6, true);
+        $this->EnableAction('Armed');
+        $this->MaintainVariable('Recording', $this->Translate('Recording'), VARIABLETYPE_BOOLEAN, 'HIKPTZ.Recording', 7, true);
+        $this->EnableAction('Recording');
+        $this->MaintainVariable('StorageStatus', $this->Translate('Storage'), VARIABLETYPE_STRING, '', 8, true);
+        $this->MaintainVariable('StorageFree', $this->Translate('Free storage'), VARIABLETYPE_FLOAT, 'HIKPTZ.GB', 9, true);
+        $this->MaintainVariable('ParkEnabled', $this->Translate('Park action'), VARIABLETYPE_BOOLEAN, '~Switch', 24, true);
+        $this->MaintainVariable('ParkTime', $this->Translate('Park time'), VARIABLETYPE_INTEGER, 'HIKPTZ.ParkTime', 25, true);
+        $this->MaintainVariable('ParkPreset', $this->Translate('Park preset'), VARIABLETYPE_INTEGER, $this->PresetProfile(), 26, true);
+        foreach (['ParkEnabled', 'ParkTime', 'ParkPreset'] as $ident) {
+            $this->EnableAction($ident);
+        }
         $this->MaintainVariable('Azimuth', $this->Translate('Azimuth'), VARIABLETYPE_FLOAT, 'HIKPTZ.Azimuth', 30, true);
         $this->MaintainVariable('Elevation', $this->Translate('Elevation'), VARIABLETYPE_FLOAT, 'HIKPTZ.Elevation', 31, true);
         $this->MaintainVariable('ZoomFactor', $this->Translate('Zoom factor'), VARIABLETYPE_FLOAT, 'HIKPTZ.ZoomFactor', 32, true);
@@ -1300,6 +1634,7 @@ HTML;
             'Defog'               => ['Defog', VARIABLETYPE_INTEGER, 'HIKPTZ.OffOnAuto', 54],
             'ImageFlip'           => ['Image flip', VARIABLETYPE_INTEGER, 'HIKPTZ.Flip', 55],
             'IrBrightnessLimit'   => ['IR brightness limit', VARIABLETYPE_INTEGER, '~Intensity.100', 46],
+            'SmartIR'             => ['Smart IR (smart supplement light)', VARIABLETYPE_BOOLEAN, '~Switch', 46],
             'PowerLineFrequency'  => ['Power line frequency', VARIABLETYPE_INTEGER, 'HIKPTZ.PowerLine', 56],
             'ExposureMode'        => ['Exposure mode', VARIABLETYPE_INTEGER, 'HIKPTZ.Exposure', 57],
             'ShutterLimit'        => ['Slowest shutter (shutter limit)', VARIABLETYPE_INTEGER, 'HIKPTZ.Shutter', 58],
@@ -1449,6 +1784,14 @@ HTML;
             [0, $this->Translate('Off'), '', -1], [1, $this->Translate('Left/Right'), '', -1], [2, $this->Translate('Up/Down'), '', -1], [3, $this->Translate('Center (180°)'), '', -1]
         ]);
 
+        $this->RegisterProfile(VARIABLETYPE_BOOLEAN, 'HIKPTZ.Armed', 'Shield', '', '', 0, 1, 0, [
+            [false, $this->Translate('Disarmed'), '', 0x808080], [true, $this->Translate('Armed'), '', 0xFF0000]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_BOOLEAN, 'HIKPTZ.Recording', 'Camera', '', '', 0, 1, 0, [
+            [false, $this->Translate('Off'), '', -1], [true, $this->Translate('Recording'), '', 0xFF0000]
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_FLOAT, 'HIKPTZ.GB', 'Database', '', ' GB', 0, 0, 0, [], 1);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.ParkTime', 'Clock', '', ' s', 5, 720, 5, []);
         $this->RegisterProfile(VARIABLETYPE_INTEGER, 'HIKPTZ.PowerLine', 'Electricity', '', '', 0, 1, 0, [
             [0, '50 Hz', '', -1], [1, '60 Hz', '', -1]
         ]);

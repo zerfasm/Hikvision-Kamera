@@ -207,6 +207,11 @@
                     "caption": "Receive events from the camera"
                 },
                 {
+                    "type": "CheckBox",
+                    "name": "SnapshotOnEvent",
+                    "caption": "Take a snapshot when an alarm starts"
+                },
+                {
                     "type": "Label",
                     "name": "HookInfo",
                     "caption": "WebHook"
@@ -240,6 +245,123 @@
                     "type": "CheckBox",
                     "name": "CheckEventSource",
                     "caption": "Only accept events from the camera's IP address"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Arming and recording",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "The switch 'Armed' switches these detections on/off together:"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "CheckBox",
+                            "name": "ArmDetectIntrusion",
+                            "caption": "Intrusion detection"
+                        },
+                        {
+                            "type": "CheckBox",
+                            "name": "ArmDetectLine",
+                            "caption": "Line crossing detection"
+                        },
+                        {
+                            "type": "CheckBox",
+                            "name": "ArmDetectMotion",
+                            "caption": "Motion detection"
+                        }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "CheckBox",
+                            "name": "ArmDetectEntrance",
+                            "caption": "Region entrance detection"
+                        },
+                        {
+                            "type": "CheckBox",
+                            "name": "ArmDetectExit",
+                            "caption": "Region exiting detection"
+                        },
+                        {
+                            "type": "CheckBox",
+                            "name": "ArmDetectTamper",
+                            "caption": "Video tampering detection"
+                        }
+                    ]
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "RecordOnAlarm",
+                    "caption": "Record on alarm (SD card or NAS of the camera)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "RecordOnlyWhenArmed",
+                    "caption": "Only record when armed"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "RecordDuration",
+                    "caption": "Recording time after the last event",
+                    "suffix": "s",
+                    "minimum": 5,
+                    "maximum": 3600
+                },
+                {
+                    "type": "Label",
+                    "caption": "Network storage (NAS)"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "NASAddress",
+                            "caption": "NAS IP address"
+                        },
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "NASPath",
+                            "caption": "Path / share (e.g. /volume1/camera)"
+                        },
+                        {
+                            "type": "Select",
+                            "name": "NASType",
+                            "caption": "Protocol",
+                            "options": [
+                                {
+                                    "caption": "NFS",
+                                    "value": "NFS"
+                                },
+                                {
+                                    "caption": "SMB/CIFS",
+                                    "value": "SMB"
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "NASUser",
+                            "caption": "NAS user (SMB only)"
+                        },
+                        {
+                            "type": "PasswordTextBox",
+                            "name": "NASPassword",
+                            "caption": "NAS password (SMB only)"
+                        }
+                    ]
                 }
             ]
         }
@@ -378,6 +500,38 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "Recording and NAS",
+            "items": [
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "caption": "Enter NAS in the camera",
+                            "onClick": "HIKPTZ_SetupNAS($id);"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "Format NAS",
+                            "confirm": "Formatting deletes all recordings of the camera on the NAS share. Continue?",
+                            "onClick": "HIKPTZ_FormatNAS($id);"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "Read storage status",
+                            "onClick": "HIKPTZ_ReadStorage($id); echo 'OK';"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "Test recording",
+                            "onClick": "echo HIKPTZ_StartRecording($id) ? 'OK' : 'Error';"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "Device",
             "items": [
                 {
@@ -423,7 +577,7 @@
                             "name": "RawPath",
                             "caption": "ISAPI path(s), comma separated",
                             "width": "500px",
-                            "value": "/ISAPI/Smart/FieldDetection/1, /ISAPI/Smart/FieldDetection/1/capabilities"
+                            "value": "/ISAPI/Image/channels/1/IrLight, /ISAPI/Image/channels/1/IrLight/capabilities, /ISAPI/PTZCtrl/channels/1/parkaction"
                         },
                         {
                             "type": "Button",
@@ -431,6 +585,11 @@
                             "onClick": "HIKPTZ_ShowRaw($id, $RawPath);"
                         }
                     ]
+                },
+                {
+                    "type": "Button",
+                    "caption": "Search for smart IR",
+                    "onClick": "echo HIKPTZ_DiscoverSmartIR($id) ? 'Smart IR OK' : 'Smart IR: -';"
                 }
             ]
         }
