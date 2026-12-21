@@ -177,6 +177,14 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyBoolean('RecordOnAlarm', true);
         $this->RegisterPropertyBoolean('RecordOnlyWhenArmed', true);
         $this->RegisterPropertyInteger('RecordDuration', 30);
+        $this->RegisterPropertyString('RecordTarget', 'local');
+        $this->RegisterPropertyString('LocalRecordPath', '');
+        $this->RegisterPropertyString('FFmpegPath', 'ffmpeg');
+        $this->RegisterPropertyInteger('LocalRecordStream', 1);
+        $this->RegisterPropertyInteger('KeepDays', 30);
+        $this->RegisterPropertyBoolean('SaveAlarmSnapshots', true);
+        $this->RegisterAttributeInteger('SegmentStart', 0);
+        $this->RegisterAttributeInteger('LastAlarm', 0);
         $this->RegisterPropertyString('NASAddress', '');
         $this->RegisterPropertyString('NASPath', '');
         $this->RegisterPropertyString('NASType', 'NFS');
@@ -795,6 +803,9 @@ class HikvisionPTZ extends IPSModule
 
     public function StartRecording(): bool
     {
+        if ($this->ReadPropertyString('RecordTarget') === 'local') {
+            return $this->StartLocalRecording();
+        }
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/start/tracks/%d01', $this->Channel()), '') !== false;
         if ($ok) {
             $this->SetValue('Recording', true);
@@ -806,14 +817,110 @@ class HikvisionPTZ extends IPSModule
     public function StopRecording(): bool
     {
         $this->SetTimerInterval('RecordStop', 0);
+        if ($this->ReadPropertyString('RecordTarget') === 'local') {
+            // ffmpeg ends by itself at the end of the segment; continue if alarms came in during the segment
+            $alarmDuringSegment = $this->ReadAttributeInteger('LastAlarm') > $this->ReadAttributeInteger('SegmentStart');
+            if ($this->GetValue('Recording') && $alarmDuringSegment && $this->AlarmRecordingAllowed()) {
+                return $this->StartLocalRecording();
+            }
+            $this->SetValue('Recording', false);
+            return true;
+        }
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/stop/tracks/%d01', $this->Channel()), '', true) !== false;
         $this->SetValue('Recording', false);
         return $ok;
     }
 
+    private function AlarmRecordingAllowed(): bool
+    {
+        return $this->ReadPropertyBoolean('RecordOnAlarm')
+            && (!$this->ReadPropertyBoolean('RecordOnlyWhenArmed') || $this->GetValue('Armed'));
+    }
+
+    /** Records the RTSP stream with ffmpeg into the local folder (one MP4 file per segment). */
+    private function StartLocalRecording(): bool
+    {
+        $folder = rtrim($this->ReadPropertyString('LocalRecordPath'), '\\/');
+        if ($folder === '' || !is_dir($folder) || !is_writable($folder)) {
+            $this->LogMessage(sprintf($this->Translate('Recording folder not found or not writable: %s'), $folder), KL_ERROR);
+            return false;
+        }
+        $duration = max(5, $this->ReadPropertyInteger('RecordDuration'));
+        $file = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s.mp4', $this->InstanceID, date('Y-m-d_H-i-s'));
+        $url = sprintf('rtsp://%s:%s@%s:%d/Streaming/Channels/%d%02d',
+            rawurlencode($this->ReadPropertyString('Username')), rawurlencode($this->ReadPropertyString('Password')),
+            $this->ReadPropertyString('Host'), $this->ReadPropertyInteger('RTSPPort'), $this->Channel(), $this->ReadPropertyInteger('LocalRecordStream'));
+        $args = sprintf('-hide_banner -loglevel error -rtsp_transport tcp -i "%s" -t %d -an -c:v copy -movflags +faststart -y "%s"', $url, $duration, $file);
+        $ffmpeg = $this->ReadPropertyString('FFmpegPath');
+        $this->SendDebug('Recording', $ffmpeg . ' ' . str_replace(rawurlencode($this->ReadPropertyString('Password')), '***', $args), 0);
+        if (function_exists('IPS_Execute')) {
+            IPS_Execute($ffmpeg, $args, false, false);
+        } else {
+            exec(escapeshellcmd($ffmpeg) . ' ' . $args . ' > /dev/null 2>&1 &');
+        }
+        $this->WriteAttributeInteger('SegmentStart', time());
+        $this->SetValue('Recording', true);
+        $this->SetTimerInterval('RecordStop', ($duration + 2) * 1000);
+        return true;
+    }
+
+    /** Checks the ffmpeg installation (button in the form). */
+    public function TestFFmpeg(): void
+    {
+        $ffmpeg = $this->ReadPropertyString('FFmpegPath');
+        $output = function_exists('IPS_Execute') ? IPS_Execute($ffmpeg, '-version', false, true) : shell_exec(escapeshellcmd($ffmpeg) . ' -version 2>&1');
+        $line = strtok((string) $output, "\n");
+        echo ($line !== false && stripos($line, 'ffmpeg version') !== false)
+            ? $this->Translate('ffmpeg found') . ":\n" . $line
+            : sprintf($this->Translate('ffmpeg not found at "%s". Please install ffmpeg and enter the full path to ffmpeg.exe.'), $ffmpeg);
+    }
+
+    /** Saves the current snapshot as JPG into the recording folder. */
+    private function SaveSnapshotFile(): void
+    {
+        $folder = rtrim($this->ReadPropertyString('LocalRecordPath'), '\\/');
+        if ($folder === '' || !is_dir($folder)) {
+            return;
+        }
+        $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()), true);
+        if ($data !== false && strlen($data) > 100) {
+            file_put_contents($folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s.jpg', $this->InstanceID, date('Y-m-d_H-i-s')), $data);
+        }
+    }
+
+    /** Deletes recordings and snapshots of this instance older than the configured number of days. */
+    public function CleanupRecordings(): int
+    {
+        $folder = rtrim($this->ReadPropertyString('LocalRecordPath'), '\\/');
+        $days = $this->ReadPropertyInteger('KeepDays');
+        if ($folder === '' || $days <= 0 || !is_dir($folder)) {
+            return 0;
+        }
+        $limit = time() - $days * 86400;
+        $deleted = 0;
+        foreach (glob($folder . DIRECTORY_SEPARATOR . 'Hik_' . $this->InstanceID . '_*.{mp4,jpg}', GLOB_BRACE) ?: [] as $file) {
+            if (filemtime($file) < $limit && @unlink($file)) {
+                $deleted++;
+            }
+        }
+        return $deleted;
+    }
+
     /** Reads status and free space of SD card / NAS. */
     public function ReadStorage(): bool
     {
+        if ($this->ReadPropertyString('RecordTarget') === 'local') {
+            $this->CleanupRecordings();
+            $folder = $this->ReadPropertyString('LocalRecordPath');
+            $ok = $folder !== '' && is_dir($folder);
+            $this->SetHiddenIfExists('StorageStatus', false);
+            $this->SetHiddenIfExists('StorageFree', !$ok);
+            $this->SetValue('StorageStatus', $ok ? (is_writable($folder) ? 'PC: OK' : 'PC: ' . $this->Translate('Read only')) : 'PC: ' . $this->Translate('Not available'));
+            if ($ok) {
+                $this->SetValue('StorageFree', round((float) @disk_free_space($folder) / 1073741824, 1));
+            }
+            return $ok;
+        }
         $body = $this->Get('/ISAPI/ContentMgmt/Storage', true);
         $xp = $body === false ? null : $this->XPath($body);
         $this->SetHiddenIfExists('StorageStatus', $xp === null);
@@ -870,7 +977,11 @@ class HikvisionPTZ extends IPSModule
             $values['nas/password'] = $this->ReadPropertyString('NASPassword');
         }
         $path = '/ISAPI/ContentMgmt/Storage/nas/1';
-        $ok = $this->ModifyResource($path, $values, true, true);
+        $ok = $this->ModifyResource($path, $values, false, true);
+        if (!$ok) {
+            // some firmware only offers the list resource
+            $ok = $this->ModifyResource('/ISAPI/ContentMgmt/Storage/nas', $values, false, true);
+        }
         if (!$ok) {
             $e = static function (string $v): string {
                 return htmlspecialchars($v, ENT_XML1);
@@ -1451,12 +1562,14 @@ HTML;
         }
 
         // Recording on alarm: started by IP-Symcon, stopped after the configured time (extended by further events)
-        if ($active && $this->ReadPropertyBoolean('RecordOnAlarm')
-            && (!$this->ReadPropertyBoolean('RecordOnlyWhenArmed') || $this->GetValue('Armed'))) {
+        if ($active && $this->AlarmRecordingAllowed()) {
+            $this->WriteAttributeInteger('LastAlarm', time());
+            if (!$wasActive && $this->ReadPropertyBoolean('SaveAlarmSnapshots') && $this->ReadPropertyString('RecordTarget') === 'local') {
+                $this->SaveSnapshotFile();
+            }
             if (!$this->GetValue('Recording')) {
                 $this->StartRecording();
-            }
-            if ($this->GetValue('Recording')) {
+            } elseif ($this->ReadPropertyString('RecordTarget') !== 'local') {
                 $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
             }
         }

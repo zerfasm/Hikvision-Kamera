@@ -315,6 +315,66 @@
                     "maximum": 3600
                 },
                 {
+                    "type": "Select",
+                    "name": "RecordTarget",
+                    "caption": "Recording target",
+                    "options": [
+                        {
+                            "caption": "This PC (IP-Symcon records with ffmpeg)",
+                            "value": "local"
+                        },
+                        {
+                            "caption": "Camera (SD card or NAS)",
+                            "value": "camera"
+                        }
+                    ]
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "LocalRecordPath",
+                    "caption": "Recording folder on the IP-Symcon PC (e.g. D:\\Pictures\\Cams\\Aufnahmen)",
+                    "width": "500px"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "FFmpegPath",
+                            "caption": "Path to ffmpeg (e.g. C:\\ffmpeg\\bin\\ffmpeg.exe)",
+                            "width": "350px"
+                        },
+                        {
+                            "type": "Select",
+                            "name": "LocalRecordStream",
+                            "caption": "Stream",
+                            "options": [
+                                {
+                                    "caption": "Main stream (01)",
+                                    "value": 1
+                                },
+                                {
+                                    "caption": "Sub stream (02)",
+                                    "value": 2
+                                }
+                            ]
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "KeepDays",
+                            "caption": "Delete after (0 = never)",
+                            "suffix": "days",
+                            "minimum": 0,
+                            "maximum": 3650
+                        }
+                    ]
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "SaveAlarmSnapshots",
+                    "caption": "Also save a snapshot (JPG) into the folder at alarm start"
+                },
+                {
                     "type": "Label",
                     "caption": "Network storage (NAS)"
                 },
@@ -525,6 +585,11 @@
                             "type": "Button",
                             "caption": "Test recording",
                             "onClick": "echo HIKPTZ_StartRecording($id) ? 'OK' : 'Error';"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "Check ffmpeg",
+                            "onClick": "HIKPTZ_TestFFmpeg($id);"
                         }
                     ]
                 }

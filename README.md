@@ -105,6 +105,14 @@ HIKPTZ_SetImageSetting(12345, 'DayNight', 2);   // 0 Auto, 1 Tag, 2 Nacht, 3 Zei
 Die Variable **„Live-Ansicht“** (HTML-Box) zeigt das Kamerabild immer im eingestellten Seitenverhältnis (Standard 16:9), egal wie groß die Kachel ist. Das Bild wird über den WebHook der Instanz geladen und standardmäßig jede Sekunde erneuert (einstellbar ab 200 ms). Der Zugriff ist durch ein zufälliges Token geschützt, die Zugangsdaten der Kamera gelangen nicht in den Browser.
 Das Medienobjekt „Livestream“ (RTSP) bleibt zusätzlich erhalten. Die Visualisierung zieht es aber auf die Kachelgröße, deshalb ist es nur in einer Kachel mit passendem Format unverzerrt.
 
+## Aufnahme auf den IP-Symcon-PC (empfohlen bei einem 24/7-PC)
+IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und auf Wunsch ein JPG je Alarm) im gewählten Ordner ab, z. B. `D:\Pictures\Cams\Aufnahmen`. Dateinamen: `Hik_<InstanzID>_<Datum>_<Uhrzeit>.mp4`.
+1. ffmpeg für Windows herunterladen (z. B. „release essentials“ von gyan.dev), nach `C:\ffmpeg` entpacken.
+2. Im Panel *Scharfschaltung und Aufnahme*: Aufnahmeziel „Dieser PC“, Ordner und Pfad `C:\ffmpeg\bin\ffmpeg.exe` eintragen, Übernehmen.
+3. Aktionsbereich *Aufnahme und NAS*: „ffmpeg prüfen“, dann „Testaufnahme“.
+- Jede Datei ist so lang wie die eingestellte Aufnahmedauer; kommen währenddessen weitere Alarme, folgt direkt die nächste Datei.
+- Dateien dieser Instanz, die älter als die eingestellten Tage sind, werden automatisch gelöscht (andere Dateien im Ordner bleiben unberührt).
+
 ## Aufnahme auf NAS einrichten
 1. Auf dem NAS eine Freigabe anlegen (NFS: Schreibrecht für die IP der Kamera; SMB: eigener Benutzer). Hikvision braucht eine **leere** Freigabe.
 2. Im Panel *Scharfschaltung und Aufnahme* IP-Adresse, Pfad (z. B. `/volume1/kamera`), Protokoll und ggf. Benutzer eintragen, Übernehmen.

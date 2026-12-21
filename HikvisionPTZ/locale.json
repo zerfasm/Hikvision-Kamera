@@ -232,7 +232,18 @@
             "Read storage status": "Speicherstatus lesen",
             "Test recording": "Testaufnahme",
             "NFS": "NFS",
-            "SMB/CIFS": "SMB/CIFS"
+            "SMB/CIFS": "SMB/CIFS",
+            "Recording folder not found or not writable: %s": "Aufnahmeordner nicht gefunden oder nicht beschreibbar: %s",
+            "ffmpeg found": "ffmpeg gefunden",
+            "ffmpeg not found at \"%s\". Please install ffmpeg and enter the full path to ffmpeg.exe.": "ffmpeg unter „%s“ nicht gefunden. Bitte ffmpeg installieren und den vollständigen Pfad zur ffmpeg.exe eintragen.",
+            "Recording target": "Aufnahmeziel",
+            "This PC (IP-Symcon records with ffmpeg)": "Dieser PC (IP-Symcon nimmt mit ffmpeg auf)",
+            "Camera (SD card or NAS)": "Kamera (SD-Karte oder NAS)",
+            "Recording folder on the IP-Symcon PC (e.g. D:\\Pictures\\Cams\\Aufnahmen)": "Aufnahmeordner auf dem IP-Symcon-PC (z. B. D:\\Pictures\\Cams\\Aufnahmen)",
+            "Path to ffmpeg (e.g. C:\\ffmpeg\\bin\\ffmpeg.exe)": "Pfad zu ffmpeg (z. B. C:\\ffmpeg\\bin\\ffmpeg.exe)",
+            "Delete after (0 = never)": "Löschen nach (0 = nie)",
+            "Also save a snapshot (JPG) into the folder at alarm start": "Bei Alarmbeginn zusätzlich ein Foto (JPG) im Ordner speichern",
+            "Check ffmpeg": "ffmpeg prüfen"
         }
     }
 }
