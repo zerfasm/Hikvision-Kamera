@@ -249,7 +249,11 @@
             "Variable": "Variable",
             "Preset (0 = do not move)": "Preset (0 = nicht schwenken)",
             "Only when armed": "Nur wenn scharf",
-            "Invert": "Umkehren"
+            "Invert": "Umkehren",
+            "Day folder format (Y = year, m = month, d = day, e.g. Y-m-d; empty = no day folders)": "Format Tagesordner (Y = Jahr, m = Monat, d = Tag, z. B. Y-m-d; leer = keine Tagesordner)",
+            "Folder for camera events": "Ordner für Kamera-Ereignisse",
+            "Folder (empty = name)": "Ordner (leer = Name)",
+            "Own folder per trigger (structure: folder\\day\\trigger)": "Eigener Ordner je Auslöser (Aufbau: Ordner\\Tag\\Auslöser)"
         }
     }
 }

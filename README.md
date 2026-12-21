@@ -82,7 +82,7 @@ HIKPTZ_GetDeviceInfo(int $InstanzID);
 HIKPTZ_SetParkAction(int $InstanzID, bool $Aktiv, int $Sekunden, int $Preset);
 HIKPTZ_SetSmartIR(int $InstanzID, bool $Aktiv);
 HIKPTZ_SetArmed(int $InstanzID, bool $Scharf);
-HIKPTZ_FireTrigger(int $InstanzID, string $Name, int $Preset, bool $NurWennScharf);
+HIKPTZ_FireTrigger(int $InstanzID, string $Name, int $Preset, bool $NurWennScharf, string $Ordner);
 HIKPTZ_StartRecording(int $InstanzID);  HIKPTZ_StopRecording(int $InstanzID);
 HIKPTZ_ReadStorage(int $InstanzID);
 HIKPTZ_ShowRaw(int $InstanzID, string $Pfade);   // Diagnose, nur lesen
@@ -108,12 +108,12 @@ Die Variable **„Live-Ansicht“** (HTML-Box) zeigt das Kamerabild immer im ein
 Das Medienobjekt „Livestream“ (RTSP) bleibt zusätzlich erhalten. Die Visualisierung zieht es aber auf die Kachelgröße, deshalb ist es nur in einer Kachel mit passendem Format unverzerrt.
 
 ## Aufnahme auf den IP-Symcon-PC (empfohlen bei einem 24/7-PC)
-IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und auf Wunsch ein JPG je Alarm) im gewählten Ordner ab, z. B. `D:\Pictures\Cams\Aufnahmen`. Dateinamen: `Hik_<InstanzID>_<Datum>_<Uhrzeit>.mp4`.
+IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und auf Wunsch ein JPG je Alarm) im gewählten Ordner ab, z. B. `D:\Pictures\Cams\Aufnahmen`. Aufbau: `Aufnahmen\\<Tag>\\<Auslöser>\\`, z. B. `Aufnahmen\\2026-12-21\\Fenster Wohnen\\`. Kamera-Ereignisse landen in `Kamera`, manuelle Aufnahmen in `Manuell`. Ordner je Auslöser und Tagesformat (Standard `Y-m-d`) sind einstellbar. Dateinamen: `Hik_<InstanzID>_<Datum>_<Uhrzeit>.mp4`.
 1. ffmpeg für Windows herunterladen (z. B. „release essentials“ von gyan.dev), nach `C:\ffmpeg` entpacken.
 2. Im Panel *Scharfschaltung und Aufnahme*: Aufnahmeziel „Dieser PC“, Ordner und Pfad `C:\ffmpeg\bin\ffmpeg.exe` eintragen, Übernehmen.
 3. Aktionsbereich *Aufnahme und NAS*: „ffmpeg prüfen“, dann „Testaufnahme“.
 - Jede Datei ist so lang wie die eingestellte Aufnahmedauer; kommen währenddessen weitere Alarme, folgt direkt die nächste Datei.
-- Dateien dieser Instanz, die älter als die eingestellten Tage sind, werden automatisch gelöscht (andere Dateien im Ordner bleiben unberührt).
+- Dateien dieser Instanz, die älter als die eingestellten Tage sind, werden automatisch gelöscht; leere alte Tagesordner verschwinden mit. Fremde Dateien und Ordner bleiben unberührt.
 
 ## Aufnahme auf NAS einrichten
 1. Auf dem NAS eine Freigabe anlegen (NFS: Schreibrecht für die IP der Kamera; SMB: eigener Benutzer). Hikvision braucht eine **leere** Freigabe.

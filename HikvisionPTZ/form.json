@@ -336,6 +336,27 @@
                     "width": "500px"
                 },
                 {
+                    "type": "ValidationTextBox",
+                    "name": "DayFolderFormat",
+                    "caption": "Day folder format (Y = year, m = month, d = day, e.g. Y-m-d; empty = no day folders)",
+                    "width": "500px"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "CheckBox",
+                            "name": "SourceFolders",
+                            "caption": "Own folder per trigger (structure: folder\\day\\trigger)"
+                        },
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "CameraFolder",
+                            "caption": "Folder for camera events"
+                        }
+                    ]
+                },
+                {
                     "type": "RowLayout",
                     "items": [
                         {
@@ -467,6 +488,15 @@
                                 "type": "NumberSpinner",
                                 "minimum": 0,
                                 "maximum": 300
+                            }
+                        },
+                        {
+                            "caption": "Folder (empty = name)",
+                            "name": "Folder",
+                            "width": "180px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
                             }
                         },
                         {

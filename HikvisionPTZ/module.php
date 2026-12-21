@@ -182,6 +182,10 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyString('FFmpegPath', 'ffmpeg');
         $this->RegisterPropertyInteger('LocalRecordStream', 1);
         $this->RegisterPropertyInteger('KeepDays', 30);
+        $this->RegisterPropertyString('DayFolderFormat', 'Y-m-d');
+        $this->RegisterPropertyBoolean('SourceFolders', true);
+        $this->RegisterPropertyString('CameraFolder', 'Kamera');
+        $this->RegisterAttributeString('RecordSource', '');
         $this->RegisterPropertyBoolean('SaveAlarmSnapshots', true);
         $this->RegisterAttributeInteger('SegmentStart', 0);
         $this->RegisterAttributeInteger('LastAlarm', 0);
@@ -358,6 +362,7 @@ class HikvisionPTZ extends IPSModule
                 return;
             case 'Recording':
                 if ($Value) {
+                    $this->WriteAttributeString('RecordSource', $this->Translate('Manual'));
                     $this->StartRecording();
                 } else {
                     $this->StopRecording();
@@ -823,16 +828,19 @@ class HikvisionPTZ extends IPSModule
                 continue;
             }
             $name = (string) (($trigger['Name'] ?? '') !== '' ? $trigger['Name'] : IPS_GetName($variableID));
-            $this->FireTrigger($name, (int) ($trigger['Preset'] ?? 0), !empty($trigger['OnlyArmed']));
+            $folder = (string) (($trigger['Folder'] ?? '') !== '' ? $trigger['Folder'] : $name);
+            $this->FireTrigger($name, (int) ($trigger['Preset'] ?? 0), !empty($trigger['OnlyArmed']), $folder);
         }
     }
 
     /**
      * Same as an event from the camera: move to preset, record (or extend the running recording), take a picture.
-     * Can also be called from scripts, e.g. HIKPTZ_FireTrigger(12345, 'Klingel', 1, false);
+     * Can also be called from scripts, e.g. HIKPTZ_FireTrigger(12345, 'Klingel', 1, false, 'Klingel');
+     * $Folder: sub folder for the files of this trigger (empty = name).
      */
-    public function FireTrigger(string $Name, int $Preset, bool $OnlyWhenArmed): bool
+    public function FireTrigger(string $Name, int $Preset, bool $OnlyWhenArmed, string $Folder): bool
     {
+        $this->WriteAttributeString('RecordSource', $Folder !== '' ? $Folder : $Name);
         if ($OnlyWhenArmed && !$this->GetValue('Armed')) {
             $this->SendDebug('Trigger', $Name . ': ignored, not armed', 0);
             return false;
@@ -937,12 +945,37 @@ class HikvisionPTZ extends IPSModule
             && (!$this->ReadPropertyBoolean('RecordOnlyWhenArmed') || $this->GetValue('Armed'));
     }
 
+    /** Folder for today's files: base folder plus a day folder in the configured date format (created if needed). */
+    private function TargetFolder(): ?string
+    {
+        $base = rtrim($this->ReadPropertyString('LocalRecordPath'), '\\/');
+        if ($base === '' || !is_dir($base) || !is_writable($base)) {
+            $this->LogMessage(sprintf($this->Translate('Recording folder not found or not writable: %s'), $base), KL_ERROR);
+            return null;
+        }
+        $folder = $base;
+        // Structure: <base>\<day>\<source, e.g. Fenster Wohnen or Kamera>\
+        $format = trim($this->ReadPropertyString('DayFolderFormat'));
+        if ($format !== '') {
+            $sub = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, preg_replace('/[:*?"<>|]/', '-', date($format)));
+            $folder .= DIRECTORY_SEPARATOR . trim($sub, '\\/');
+        }
+        $source = trim(preg_replace('/[\\\\\/:*?"<>|]/', '-', $this->ReadAttributeString('RecordSource')));
+        if ($this->ReadPropertyBoolean('SourceFolders') && $source !== '') {
+            $folder .= DIRECTORY_SEPARATOR . $source;
+        }
+        if (!is_dir($folder) && !@mkdir($folder, 0777, true)) {
+            $this->LogMessage(sprintf($this->Translate('Recording folder not found or not writable: %s'), $folder), KL_ERROR);
+            return null;
+        }
+        return $folder;
+    }
+
     /** Records the RTSP stream with ffmpeg into the local folder (one MP4 file per segment). */
     private function StartLocalRecording(): bool
     {
-        $folder = rtrim($this->ReadPropertyString('LocalRecordPath'), '\\/');
-        if ($folder === '' || !is_dir($folder) || !is_writable($folder)) {
-            $this->LogMessage(sprintf($this->Translate('Recording folder not found or not writable: %s'), $folder), KL_ERROR);
+        $folder = $this->TargetFolder();
+        if ($folder === null) {
             return false;
         }
         $duration = max(5, $this->ReadPropertyInteger('RecordDuration'));
@@ -978,8 +1011,8 @@ class HikvisionPTZ extends IPSModule
     /** Saves the current snapshot as JPG into the recording folder. */
     private function SaveSnapshotFile(): void
     {
-        $folder = rtrim($this->ReadPropertyString('LocalRecordPath'), '\\/');
-        if ($folder === '' || !is_dir($folder)) {
+        $folder = $this->TargetFolder();
+        if ($folder === null) {
             return;
         }
         $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()), true);
@@ -998,9 +1031,30 @@ class HikvisionPTZ extends IPSModule
         }
         $limit = time() - $days * 86400;
         $deleted = 0;
-        foreach (glob($folder . DIRECTORY_SEPARATOR . 'Hik_' . $this->InstanceID . '_*.{mp4,jpg}', GLOB_BRACE) ?: [] as $file) {
-            if (filemtime($file) < $limit && @unlink($file)) {
+        $prefix = 'Hik_' . $this->InstanceID . '_';
+        $dirs = [];
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($folder, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+        $iterator->setMaxDepth(4);
+        foreach ($iterator as $item) {
+            if ($item->isDir()) {
+                $dirs[] = $item->getPathname();
+                continue;
+            }
+            $name = $item->getFilename();
+            if (strpos($name, $prefix) === 0 && preg_match('/\.(mp4|jpg)$/i', $name) && $item->getMTime() < $limit && @unlink($item->getPathname())) {
                 $deleted++;
+            }
+        }
+        // remove day folders that are empty now and whose name matches the day format
+        $format = trim($this->ReadPropertyString('DayFolderFormat'));
+        foreach ($dirs as $dir) {
+            $segments = explode('/', str_replace('\\', '/', substr($dir, strlen($folder) + 1)));
+            // the day part is at the start (<day>\<source>); source folders below an old, empty day are removed too
+            $relative = implode('/', array_slice($segments, 0, substr_count(str_replace('\\', '/', $format), '/') + 1));
+            $parsed = $format === '' ? false : DateTime::createFromFormat('!' . str_replace('\\', '/', $format), $relative);
+            if ($parsed !== false && $parsed->format(str_replace('\\', '/', $format)) === $relative
+                && $parsed->getTimestamp() < $limit && count(scandir($dir)) === 2) {
+                @rmdir($dir);
             }
         }
         return $deleted;
@@ -1664,6 +1718,7 @@ HTML;
         // Recording on alarm: started by IP-Symcon, stopped after the configured time (extended by further events)
         if ($active && $this->AlarmRecordingAllowed()) {
             $this->WriteAttributeInteger('LastAlarm', time());
+            $this->WriteAttributeString('RecordSource', $this->ReadPropertyString('CameraFolder'));
             if (!$wasActive && $this->ReadPropertyBoolean('SaveAlarmSnapshots') && $this->ReadPropertyString('RecordTarget') === 'local') {
                 $this->SaveSnapshotFile();
             }
