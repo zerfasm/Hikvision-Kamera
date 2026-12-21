@@ -17,6 +17,7 @@ Entwickelt für die **DS-2DE4A220IW-DE** (2 MP, 20-fach Zoom, IR, Mini-PTZ), fun
 | Ereignisse | Schnappschuss automatisch bei Alarmbeginn, Empfang per WebHook (Alarmserver der Kamera), Variablen für Bewegung, Linie, Einbruch, Bereich betreten/verlassen, Sabotage, Szenenwechsel, letztes Ereignis + Zeitpunkt, automatisches Zurücksetzen |
 | Scharfschaltung | Schalter „Scharf“ schaltet die ausgewählten Erkennungen gemeinsam ein/aus (z. B. per Anwesenheit) |
 | Aufnahme | Aufnahme bei Alarm auf SD-Karte oder NAS der Kamera (Start durch IP-Symcon, Stopp nach einstellbarer Zeit nach dem letzten Ereignis), manueller Aufnahme-Schalter, NAS (NFS/SMB) eintragen und formatieren, Speicherstatus und freier Platz |
+| Auslöser | Variablen aus IP-Symcon (Tür-/Fensterkontakte, Klingel) schwenken die Kamera auf ein Preset, starten bzw. verlängern die Aufnahme und machen ein Foto; je Auslöser „nur wenn scharf“ und „umkehren“ |
 | Medien | Live-Ansicht als HTML-Box mit festem 16:9-Seitenverhältnis, Schnappschuss-Bild (auf Anforderung oder zyklisch), RTSP-Livestream (Haupt-/Sub-/Drittstream) |
 | Gerät | Verbindungstest, Modell/Firmware, Online-Status, Neustart |
 
@@ -81,6 +82,7 @@ HIKPTZ_GetDeviceInfo(int $InstanzID);
 HIKPTZ_SetParkAction(int $InstanzID, bool $Aktiv, int $Sekunden, int $Preset);
 HIKPTZ_SetSmartIR(int $InstanzID, bool $Aktiv);
 HIKPTZ_SetArmed(int $InstanzID, bool $Scharf);
+HIKPTZ_FireTrigger(int $InstanzID, string $Name, int $Preset, bool $NurWennScharf);
 HIKPTZ_StartRecording(int $InstanzID);  HIKPTZ_StopRecording(int $InstanzID);
 HIKPTZ_ReadStorage(int $InstanzID);
 HIKPTZ_ShowRaw(int $InstanzID, string $Pfade);   // Diagnose, nur lesen

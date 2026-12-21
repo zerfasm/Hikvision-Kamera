@@ -185,6 +185,9 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyBoolean('SaveAlarmSnapshots', true);
         $this->RegisterAttributeInteger('SegmentStart', 0);
         $this->RegisterAttributeInteger('LastAlarm', 0);
+        $this->RegisterPropertyString('Triggers', '[]');
+        $this->RegisterAttributeString('TriggerVars', '[]');
+        $this->RegisterTimer('TriggerSnapshot', 0, 'HIKPTZ_TriggerSnapshot($_IPS[\'TARGET\']);');
         $this->RegisterPropertyString('NASAddress', '');
         $this->RegisterPropertyString('NASPath', '');
         $this->RegisterPropertyString('NASType', 'NFS');
@@ -208,6 +211,7 @@ class HikvisionPTZ extends IPSModule
         parent::ApplyChanges();
 
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
+        $this->RegisterTriggerMessages();
 
         $this->CreateProfiles();
         $this->MaintainVariables();
@@ -262,6 +266,10 @@ class HikvisionPTZ extends IPSModule
     {
         if ($Message === IPS_KERNELSTARTED) {
             $this->ApplyChanges();
+            return;
+        }
+        if ($Message === VM_UPDATE) {
+            $this->HandleTrigger((int) $SenderID, $Data[0], (bool) $Data[1]);
         }
     }
 
@@ -771,6 +779,98 @@ class HikvisionPTZ extends IPSModule
     }
 
     // ------------------------------------------------------------------
+    // External triggers (door/window contacts, doorbell ... in IP-Symcon)
+    // ------------------------------------------------------------------
+
+    private function GetTriggers(): array
+    {
+        $list = json_decode($this->ReadPropertyString('Triggers'), true);
+        return is_array($list) ? array_values(array_filter($list, static function ($t) {
+            return isset($t['VariableID']) && (int) $t['VariableID'] > 0;
+        })) : [];
+    }
+
+    private function RegisterTriggerMessages(): void
+    {
+        foreach (json_decode($this->ReadAttributeString('TriggerVars'), true) ?: [] as $id) {
+            $this->UnregisterMessage((int) $id, VM_UPDATE);
+        }
+        $ids = [];
+        foreach ($this->GetTriggers() as $trigger) {
+            $id = (int) $trigger['VariableID'];
+            if (IPS_VariableExists($id) && !in_array($id, $ids, true)) {
+                $this->RegisterMessage($id, VM_UPDATE);
+                $ids[] = $id;
+            }
+        }
+        $this->WriteAttributeString('TriggerVars', json_encode($ids));
+    }
+
+    private function HandleTrigger(int $variableID, $value, bool $changed): void
+    {
+        if (!$changed) {
+            return;
+        }
+        foreach ($this->GetTriggers() as $trigger) {
+            if ((int) $trigger['VariableID'] !== $variableID) {
+                continue;
+            }
+            $active = is_string($value) ? ($value !== '' && $value !== '0') : ((float) $value > 0);
+            if (!empty($trigger['Invert'])) {
+                $active = !$active;
+            }
+            if (!$active) {
+                continue;
+            }
+            $name = (string) (($trigger['Name'] ?? '') !== '' ? $trigger['Name'] : IPS_GetName($variableID));
+            $this->FireTrigger($name, (int) ($trigger['Preset'] ?? 0), !empty($trigger['OnlyArmed']));
+        }
+    }
+
+    /**
+     * Same as an event from the camera: move to preset, record (or extend the running recording), take a picture.
+     * Can also be called from scripts, e.g. HIKPTZ_FireTrigger(12345, 'Klingel', 1, false);
+     */
+    public function FireTrigger(string $Name, int $Preset, bool $OnlyWhenArmed): bool
+    {
+        if ($OnlyWhenArmed && !$this->GetValue('Armed')) {
+            $this->SendDebug('Trigger', $Name . ': ignored, not armed', 0);
+            return false;
+        }
+        $this->SendDebug('Trigger', $Name . ' -> preset ' . $Preset, 0);
+        if ($Preset > 0) {
+            $this->GotoPreset($Preset);
+        }
+        if (@$this->GetIDForIdent('LastEvent')) {
+            $this->SetValue('LastEvent', $Name);
+            $this->SetValue('LastEventTime', time());
+        }
+        if ($this->ReadPropertyBoolean('RecordOnAlarm')) {
+            $this->WriteAttributeInteger('LastAlarm', time());
+            if (!$this->GetValue('Recording')) {
+                $this->StartRecording();
+            } elseif ($this->ReadPropertyString('RecordTarget') !== 'local') {
+                $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
+            }
+        }
+        // picture after the camera has reached the preset
+        $this->SetTimerInterval('TriggerSnapshot', $Preset > 0 ? 3000 : 500);
+        return true;
+    }
+
+    /** Timer: picture after a trigger. */
+    public function TriggerSnapshot(): void
+    {
+        $this->SetTimerInterval('TriggerSnapshot', 0);
+        if ($this->ReadPropertyBoolean('CreateSnapshot')) {
+            $this->UpdateSnapshot();
+        }
+        if ($this->ReadPropertyBoolean('SaveAlarmSnapshots') && $this->ReadPropertyString('RecordTarget') === 'local') {
+            $this->SaveSnapshotFile();
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Arming
     // ------------------------------------------------------------------
 
@@ -820,7 +920,7 @@ class HikvisionPTZ extends IPSModule
         if ($this->ReadPropertyString('RecordTarget') === 'local') {
             // ffmpeg ends by itself at the end of the segment; continue if alarms came in during the segment
             $alarmDuringSegment = $this->ReadAttributeInteger('LastAlarm') > $this->ReadAttributeInteger('SegmentStart');
-            if ($this->GetValue('Recording') && $alarmDuringSegment && $this->AlarmRecordingAllowed()) {
+            if ($this->GetValue('Recording') && $alarmDuringSegment) {
                 return $this->StartLocalRecording();
             }
             $this->SetValue('Recording', false);

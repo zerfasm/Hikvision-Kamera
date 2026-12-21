@@ -243,7 +243,13 @@
             "Path to ffmpeg (e.g. C:\\ffmpeg\\bin\\ffmpeg.exe)": "Pfad zu ffmpeg (z. B. C:\\ffmpeg\\bin\\ffmpeg.exe)",
             "Delete after (0 = never)": "Löschen nach (0 = nie)",
             "Also save a snapshot (JPG) into the folder at alarm start": "Bei Alarmbeginn zusätzlich ein Foto (JPG) im Ordner speichern",
-            "Check ffmpeg": "ffmpeg prüfen"
+            "Check ffmpeg": "ffmpeg prüfen",
+            "Triggers from IP-Symcon (doors, windows, doorbell)": "Auslöser aus IP-Symcon (Türen, Fenster, Klingel)",
+            "When a variable becomes active (open / on / pressed), the camera moves to the preset, records and takes a picture - in addition to the camera's own events.": "Wird eine Variable aktiv (offen / ein / gedrückt), schwenkt die Kamera auf das Preset, nimmt auf und macht ein Foto – zusätzlich zu den Ereignissen der Kamera.",
+            "Variable": "Variable",
+            "Preset (0 = do not move)": "Preset (0 = nicht schwenken)",
+            "Only when armed": "Nur wenn scharf",
+            "Invert": "Umkehren"
         }
     }
 }

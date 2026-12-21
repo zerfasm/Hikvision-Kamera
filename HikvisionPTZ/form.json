@@ -424,6 +424,72 @@
                     ]
                 }
             ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Triggers from IP-Symcon (doors, windows, doorbell)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "When a variable becomes active (open / on / pressed), the camera moves to the preset, records and takes a picture - in addition to the camera's own events."
+                },
+                {
+                    "type": "List",
+                    "name": "Triggers",
+                    "rowCount": 6,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Name",
+                            "name": "Name",
+                            "width": "180px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Variable",
+                            "name": "VariableID",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectVariable"
+                            }
+                        },
+                        {
+                            "caption": "Preset (0 = do not move)",
+                            "name": "Preset",
+                            "width": "180px",
+                            "add": 0,
+                            "edit": {
+                                "type": "NumberSpinner",
+                                "minimum": 0,
+                                "maximum": 300
+                            }
+                        },
+                        {
+                            "caption": "Only when armed",
+                            "name": "OnlyArmed",
+                            "width": "150px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Invert",
+                            "name": "Invert",
+                            "width": "90px",
+                            "add": false,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        }
+                    ]
+                }
+            ]
         }
     ],
     "actions": [
