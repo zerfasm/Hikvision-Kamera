@@ -73,6 +73,7 @@ class HikvisionPTZ extends IPSModule
 
     // Possible locations of "smart tracking" depending on firmware
     private const TRACKING_CANDIDATES = [
+        '/ISAPI/Smart/IntelliTrace/%d',
         '/ISAPI/PTZCtrl/channels/%d/smartTracking',
         '/ISAPI/PTZCtrl/channels/%d/SmartTracking',
         '/ISAPI/PTZCtrl/channels/%d/autoTracking',

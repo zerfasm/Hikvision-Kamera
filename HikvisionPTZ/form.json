@@ -772,7 +772,7 @@
                             "name": "RawPath",
                             "caption": "ISAPI path(s), comma separated",
                             "width": "500px",
-                            "value": "/ISAPI/PTZCtrl/channels/1/smartTracking, /ISAPI/Image/channels/1/smartTracking, /ISAPI/Smart/Image/channels/1/smartTracking, /ISAPI/PTZCtrl/channels/1/capabilities"
+                            "value": "/ISAPI/Smart/IntelliTrace/1, /ISAPI/Smart/IntelliTrace/1/capabilities"
                         },
                         {
                             "type": "Button",
