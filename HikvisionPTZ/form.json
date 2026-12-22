@@ -298,6 +298,11 @@
                 },
                 {
                     "type": "CheckBox",
+                    "name": "ArmTracking",
+                    "caption": "Also switch smart tracking (camera follows the object) with 'Armed'"
+                },
+                {
+                    "type": "CheckBox",
                     "name": "RecordOnAlarm",
                     "caption": "Record on alarm (SD card or NAS of the camera)"
                 },
@@ -767,7 +772,7 @@
                             "name": "RawPath",
                             "caption": "ISAPI path(s), comma separated",
                             "width": "500px",
-                            "value": "/ISAPI/Image/channels/1/IrLight, /ISAPI/Image/channels/1/IrLight/capabilities, /ISAPI/PTZCtrl/channels/1/parkaction"
+                            "value": "/ISAPI/PTZCtrl/channels/1/smartTracking, /ISAPI/Image/channels/1/smartTracking, /ISAPI/Smart/Image/channels/1/smartTracking, /ISAPI/PTZCtrl/channels/1/capabilities"
                         },
                         {
                             "type": "Button",
@@ -780,6 +785,11 @@
                     "type": "Button",
                     "caption": "Search for smart IR",
                     "onClick": "echo HIKPTZ_DiscoverSmartIR($id) ? 'Smart IR OK' : 'Smart IR: -';"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Search for smart tracking",
+                    "onClick": "echo HIKPTZ_DiscoverTracking($id) ? 'Smart Tracking OK' : 'Smart Tracking: -';"
                 }
             ]
         }

@@ -15,7 +15,8 @@ Entwickelt für die **DS-2DE4A220IW-DE** (2 MP, 20-fach Zoom, IR, Mini-PTZ), fun
 | Bild | Helligkeit, Kontrast, Sättigung, Schärfe, Tag/Nacht (Auto/Tag/Nacht/Zeitplan) inkl. Empfindlichkeit, IR-Licht bzw. IR-Helligkeitsgrenze, Smart IR (wird automatisch gesucht, nur sichtbar wenn die Firmware es anbietet), Netzfrequenz, Belichtungsmodus, Shutter-Limit, Weißabgleich, EIS, DSS, Fokusmodus, WDR + Stufe, BLC, HLC + Stufe, 3D-DNR + Stufe, Entnebelung, Bild spiegeln/drehen |
 | Erkennung | Ein/Aus für Bewegung, Linienüberschreitung, Einbruch, Bereichseintritt, Bereichsaustritt, Sabotage |
 | Ereignisse | Schnappschuss automatisch bei Alarmbeginn, Empfang per WebHook (Alarmserver der Kamera), Variablen für Bewegung, Linie, Einbruch, Bereich betreten/verlassen, Sabotage, Szenenwechsel, letztes Ereignis + Zeitpunkt, automatisches Zurücksetzen |
-| Scharfschaltung | Schalter „Scharf“ schaltet die ausgewählten Erkennungen gemeinsam ein/aus (z. B. per Anwesenheit) |
+| Scharfschaltung | Schalter „Scharf“ schaltet die ausgewählten Erkennungen gemeinsam ein/aus (z. B. per Anwesenheit), auf Wunsch auch Smart Tracking |
+| Smart Tracking | Schalter „Smart Tracking (Objekt folgen)“: die Kamera folgt einer erkannten Person selbst (Schnittstelle wird automatisch gesucht) |
 | Aufnahme | Aufnahme bei Alarm auf SD-Karte oder NAS der Kamera (Start durch IP-Symcon, Stopp nach einstellbarer Zeit nach dem letzten Ereignis), manueller Aufnahme-Schalter, NAS (NFS/SMB) eintragen und formatieren, Speicherstatus und freier Platz |
 | Auslöser | Variablen aus IP-Symcon (Tür-/Fensterkontakte, Klingel) schwenken die Kamera auf ein Preset, starten bzw. verlängern die Aufnahme und machen ein Foto; je Auslöser „nur wenn scharf“ und „umkehren“ |
 | Ereignisprotokoll | HTML-Box mit Zeitstempel (Sekunden): Kamera-Ereignisse, jede Änderung der Auslöser (Tür/Fenster/Klingel), Schwenk, Scharf/Unscharf, Aufnahme gestartet/verlängert/beendet und Fotos mit Dateinamen; zusätzlich Protokolldatei je Tag im Aufnahmeordner |
@@ -82,6 +83,7 @@ HIKPTZ_ConfigureStream(int $InstanzID, int $Stream, int $Breite, int $Hoehe);   
 HIKPTZ_GetDeviceInfo(int $InstanzID);
 HIKPTZ_SetParkAction(int $InstanzID, bool $Aktiv, int $Sekunden, int $Preset);
 HIKPTZ_SetSmartIR(int $InstanzID, bool $Aktiv);
+HIKPTZ_SetTracking(int $InstanzID, bool $Aktiv);
 HIKPTZ_SetArmed(int $InstanzID, bool $Scharf);
 HIKPTZ_AddLog(int $InstanzID, string $Ausloeser, string $Text);   // eigener Protokolleintrag
 HIKPTZ_FireTrigger(int $InstanzID, string $Name, int $Preset, bool $NurWennScharf, string $Ordner);

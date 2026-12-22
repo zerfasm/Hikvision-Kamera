@@ -288,7 +288,13 @@
             "Time": "Zeit",
             "Source": "Auslöser",
             "Event": "Ereignis",
-            "File": "Datei"
+            "File": "Datei",
+            "Smart tracking was not found in this camera. Use \"Show raw data\" in the Device panel and send the output.": "Smart Tracking wurde in dieser Kamera nicht gefunden. Bitte im Panel „Gerät“ „Rohdaten anzeigen“ nutzen und die Ausgabe schicken.",
+            "Smart tracking on": "Smart Tracking ein",
+            "Smart tracking off": "Smart Tracking aus",
+            "Smart tracking (follow object)": "Smart Tracking (Objekt folgen)",
+            "Also switch smart tracking (camera follows the object) with 'Armed'": "Smart Tracking (Kamera folgt dem Objekt) zusammen mit „Scharf“ schalten",
+            "Search for smart tracking": "Nach Smart Tracking suchen"
         }
     }
 }

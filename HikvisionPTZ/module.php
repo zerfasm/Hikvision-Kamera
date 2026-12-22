@@ -71,6 +71,19 @@ class HikvisionPTZ extends IPSModule
         'DetectTamper'    => ['/ISAPI/System/Video/inputs/channels/%d/tamperDetection', 'TamperDetection/enabled']
     ];
 
+    // Possible locations of "smart tracking" depending on firmware
+    private const TRACKING_CANDIDATES = [
+        '/ISAPI/PTZCtrl/channels/%d/smartTracking',
+        '/ISAPI/PTZCtrl/channels/%d/SmartTracking',
+        '/ISAPI/PTZCtrl/channels/%d/autoTracking',
+        '/ISAPI/Image/channels/%d/smartTracking',
+        '/ISAPI/Smart/Image/channels/%d/smartTracking',
+        '/ISAPI/Intelligent/channels/%d/smartTracking',
+        '/ISAPI/Smart/SmartTracking/%d',
+        '/ISAPI/Smart/smartTracking/%d',
+        '/ISAPI/Event/triggers/smartTracking-%d'
+    ];
+
     // Possible locations of "smart IR / smart supplement light" depending on firmware
     private const SMART_IR_CANDIDATES = [
         '/ISAPI/Image/channels/%d/IrLight',
@@ -163,6 +176,8 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterAttributeString('EventTimes', '{}');
         $this->RegisterAttributeString('LiveToken', '');
         $this->RegisterAttributeString('SmartIR', '');
+        $this->RegisterAttributeString('Tracking', '');
+        $this->RegisterPropertyBoolean('ArmTracking', true);
         $this->RegisterPropertyBoolean('SnapshotOnEvent', true);
 
         $this->RegisterTimer('Update', 0, 'HIKPTZ_UpdateStatus($_IPS[\'TARGET\']);');
@@ -273,6 +288,7 @@ class HikvisionPTZ extends IPSModule
                 $this->ReadImageSettings();
                 $this->DiscoverSmartIR();
             }
+            $this->DiscoverTracking();
             if ($this->ReadPropertyBoolean('EnableDetectionSwitches')) {
                 $this->ReadDetectionSettings();
             }
@@ -380,6 +396,9 @@ class HikvisionPTZ extends IPSModule
                 } else {
                     $this->StopRecording();
                 }
+                return;
+            case 'Tracking':
+                $this->SetTracking((bool) $Value);
                 return;
             case 'SmartIR':
                 $this->SetSmartIR((bool) $Value);
@@ -917,6 +936,11 @@ class HikvisionPTZ extends IPSModule
                 $failed[] = $ident;
             }
         }
+        if ($this->ReadPropertyBoolean('ArmTracking') && $this->ReadAttributeString('Tracking') !== '') {
+            if (!$this->SetTracking($Armed)) {
+                $failed[] = 'Tracking';
+            }
+        }
         $this->SetValue('Armed', $Armed);
         $this->Log($this->Translate('System'), $Armed ? $this->Translate('Armed') : $this->Translate('Disarmed'));
         if (!$Armed && $this->GetValue('Recording')) {
@@ -1302,6 +1326,49 @@ class HikvisionPTZ extends IPSModule
         }
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/Storage/hdd/%d/format', $id), '') !== false;
         echo $ok ? $this->Translate('Formatting started. This can take a few minutes.') : $this->Translate('Formatting failed. See the message log for details.');
+    }
+
+    // ------------------------------------------------------------------
+    // Smart tracking (the camera follows a detected object by itself)
+    // ------------------------------------------------------------------
+
+    /** Searches the camera for the smart tracking switch. Returns true if found. */
+    public function DiscoverTracking(): bool
+    {
+        $found = null;
+        foreach (self::TRACKING_CANDIDATES as $candidate) {
+            $path = sprintf($candidate, $this->Channel());
+            $body = $this->Get($path, true);
+            if ($body === false || !preg_match('/<(\w+)(?:\s[^>]*)?>/', preg_replace('/^<\?xml[^>]*>\s*/', '', $body), $root)) {
+                continue;
+            }
+            if (preg_match('/<enabled>\s*(true|false)\s*<\/enabled>/', $body, $m)) {
+                $found = ['path' => $path, 'xpath' => $root[1] . '/enabled', 'value' => $m[1] === 'true'];
+                break;
+            }
+        }
+        $this->WriteAttributeString('Tracking', $found === null ? '' : json_encode($found));
+        $this->SendDebug('Tracking', $found === null ? 'not found' : json_encode($found), 0);
+        $this->SetHiddenIfExists('Tracking', $found === null);
+        if ($found !== null && @$this->GetIDForIdent('Tracking')) {
+            $this->SetValue('Tracking', $found['value']);
+        }
+        return $found !== null;
+    }
+
+    public function SetTracking(bool $Enabled): bool
+    {
+        $info = json_decode($this->ReadAttributeString('Tracking'), true);
+        if (!is_array($info)) {
+            trigger_error($this->Translate('Smart tracking was not found in this camera. Use "Show raw data" in the Device panel and send the output.'), E_USER_WARNING);
+            return false;
+        }
+        $ok = $this->ModifyResource($info['path'], [$info['xpath'] => $Enabled ? 'true' : 'false']);
+        if ($ok) {
+            $this->SetValue('Tracking', $Enabled);
+        }
+        $this->Log($this->Translate('System'), ($Enabled ? $this->Translate('Smart tracking on') : $this->Translate('Smart tracking off')) . ($ok ? '' : ' – ' . $this->Translate('failed')));
+        return $ok;
     }
 
     // ------------------------------------------------------------------
@@ -2003,6 +2070,8 @@ HTML;
         $this->EnableAction('Recording');
         $this->MaintainVariable('StorageStatus', $this->Translate('Storage'), VARIABLETYPE_STRING, '', 8, true);
         $this->MaintainVariable('StorageFree', $this->Translate('Free storage'), VARIABLETYPE_FLOAT, 'HIKPTZ.GB', 9, true);
+        $this->MaintainVariable('Tracking', $this->Translate('Smart tracking (follow object)'), VARIABLETYPE_BOOLEAN, '~Switch', 23, true);
+        $this->EnableAction('Tracking');
         $this->MaintainVariable('ParkEnabled', $this->Translate('Park action'), VARIABLETYPE_BOOLEAN, '~Switch', 24, true);
         $this->MaintainVariable('ParkTime', $this->Translate('Park time'), VARIABLETYPE_INTEGER, 'HIKPTZ.ParkTime', 25, true);
         $this->MaintainVariable('ParkPreset', $this->Translate('Park preset'), VARIABLETYPE_INTEGER, $this->PresetProfile(), 26, true);
