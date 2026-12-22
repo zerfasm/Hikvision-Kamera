@@ -194,6 +194,7 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterAttributeString('RecordSource', '');
         $this->RegisterAttributeString('EventLog', '[]');
         $this->RegisterAttributeString('LastSegmentFile', '');
+        $this->RegisterAttributeString('SegmentSource', '');
         $this->RegisterPropertyBoolean('CreateEventLog', true);
         $this->RegisterPropertyInteger('EventLogEntries', 50);
         $this->RegisterPropertyBoolean('EventLogFile', true);
@@ -841,7 +842,7 @@ class HikvisionPTZ extends IPSModule
             if (!is_string($state) || $state === '') {
                 $state = $active ? $this->Translate('active') : $this->Translate('inactive');
             }
-            $this->AddLog(sprintf('%s: %s', $name, $state));
+            $this->Log($name, $state);
             if (!$active) {
                 continue;
             }
@@ -859,14 +860,14 @@ class HikvisionPTZ extends IPSModule
     {
         if ($OnlyWhenArmed && !$this->GetValue('Armed')) {
             $this->SendDebug('Trigger', $Name . ': ignored, not armed', 0);
-            $this->AddLog(sprintf($this->Translate('%s: disarmed, no recording'), $Name));
+            $this->Log($Name, $this->Translate('Disarmed, no recording'));
             return false;
         }
         $this->WriteAttributeString('RecordSource', $Folder !== '' ? $Folder : $Name);
         $this->SendDebug('Trigger', $Name . ' -> preset ' . $Preset, 0);
         if ($Preset > 0) {
             $ok = $this->GotoPreset($Preset);
-            $this->AddLog(sprintf($this->Translate('%s: move to preset %s'), $Name, $this->PresetLabel($Preset)) . ($ok ? '' : ' – ' . $this->Translate('failed')));
+            $this->Log($Name, sprintf($this->Translate('Move to preset %s'), $this->PresetLabel($Preset)) . ($ok ? '' : ' – ' . $this->Translate('failed')));
         }
         if (@$this->GetIDForIdent('LastEvent')) {
             $this->SetValue('LastEvent', $Name);
@@ -877,7 +878,7 @@ class HikvisionPTZ extends IPSModule
             if (!$this->GetValue('Recording')) {
                 $this->StartRecording();
             } else {
-                $this->AddLog(sprintf($this->Translate('Recording already running, will be extended (%s)'), $this->ReadAttributeString('RecordSource')));
+                $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Recording already running, will be extended'));
                 if ($this->ReadPropertyString('RecordTarget') !== 'local') {
                     $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
                 }
@@ -917,7 +918,7 @@ class HikvisionPTZ extends IPSModule
             }
         }
         $this->SetValue('Armed', $Armed);
-        $this->AddLog($Armed ? $this->Translate('Armed') : $this->Translate('Disarmed'));
+        $this->Log($this->Translate('System'), $Armed ? $this->Translate('Armed') : $this->Translate('Disarmed'));
         if (!$Armed && $this->GetValue('Recording')) {
             $this->StopRecording();
         }
@@ -938,7 +939,7 @@ class HikvisionPTZ extends IPSModule
             return $this->StartLocalRecording();
         }
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/start/tracks/%d01', $this->Channel()), '') !== false;
-        $this->AddLog(($ok ? $this->Translate('Recording on camera storage started') : $this->Translate('Recording on camera storage failed')) . ' (' . $this->ReadAttributeString('RecordSource') . ')');
+        $this->Log($this->ReadAttributeString('RecordSource'), $ok ? $this->Translate('Recording on camera storage started') : $this->Translate('Recording on camera storage failed'));
         if ($ok) {
             $this->SetValue('Recording', true);
             $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
@@ -958,14 +959,14 @@ class HikvisionPTZ extends IPSModule
             if ($this->GetValue('Recording')) {
                 $last = $this->ReadAttributeString('LastSegmentFile');
                 $exists = $last !== '' && is_file($last) && filesize($last) > 0;
-                $this->AddLog($exists ? $this->Translate('Recording finished') : sprintf($this->Translate('Recording failed, file is missing: %s (check ffmpeg)'), $this->RelativePath($last)));
+                $this->Log($this->ReadAttributeString('SegmentSource'), $exists ? $this->Translate('Recording finished') : $this->Translate('Recording failed, file is missing (check ffmpeg)'), $this->RelativePath($last));
             }
             $this->SetValue('Recording', false);
             return true;
         }
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/stop/tracks/%d01', $this->Channel()), '', true) !== false;
         if ($this->GetValue('Recording')) {
-            $this->AddLog($this->Translate('Recording finished'));
+            $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Recording finished'));
         }
         $this->SetValue('Recording', false);
         return $ok;
@@ -1026,10 +1027,10 @@ class HikvisionPTZ extends IPSModule
         $continued = $this->GetValue('Recording');
         $this->WriteAttributeInteger('SegmentStart', time());
         $this->WriteAttributeString('LastSegmentFile', $file);
+        $this->WriteAttributeString('SegmentSource', $this->ReadAttributeString('RecordSource'));
         $this->SetValue('Recording', true);
         $this->SetTimerInterval('RecordStop', ($duration + 2) * 1000);
-        $this->AddLog(sprintf($continued ? $this->Translate('Recording continued (%s): %s') : $this->Translate('Recording started (%s): %s'),
-            $this->ReadAttributeString('RecordSource'), $this->RelativePath($file)));
+        $this->Log($this->ReadAttributeString('RecordSource'), $continued ? $this->Translate('Recording continued') : $this->Translate('Recording started'), $this->RelativePath($file));
         return true;
     }
 
@@ -1050,15 +1051,22 @@ class HikvisionPTZ extends IPSModule
     // Event log
     // ------------------------------------------------------------------
 
-    /** Adds an entry to the event log (visualization + daily log file). */
-    public function AddLog(string $Text): void
+    /** Adds an own entry to the event log, e.g. from a script: HIKPTZ_AddLog(12345, 'Skript', 'Licht eingeschaltet'); */
+    public function AddLog(string $Source, string $Text): void
+    {
+        $this->Log($Source, $Text);
+    }
+
+    /** Adds an entry to the event log (visualization + daily log file). Columns: time, source, event, file. */
+    private function Log(string $source, string $text, string $file = ''): void
     {
         if (!$this->ReadPropertyBoolean('CreateEventLog')) {
             return;
         }
         $time = microtime(true);
+        $Text = $source . ': ' . $text . ($file !== '' ? ' – ' . $file : '');
         $entries = json_decode($this->ReadAttributeString('EventLog'), true) ?: [];
-        array_unshift($entries, ['t' => $time, 'm' => $Text]);
+        array_unshift($entries, ['t' => $time, 's' => $source, 'm' => $text, 'f' => $file]);
         $entries = array_slice($entries, 0, 500);
         $this->WriteAttributeString('EventLog', json_encode($entries));
         $this->SendDebug('Log', $Text, 0);
@@ -1074,8 +1082,12 @@ class HikvisionPTZ extends IPSModule
                         @mkdir($folder, 0777, true);
                     }
                 }
-                @file_put_contents($folder . DIRECTORY_SEPARATOR . 'Protokoll_' . $this->InstanceID . '.txt',
-                    date('d.m.Y H:i:s', (int) $time) . '  ' . $Text . "\r\n", FILE_APPEND);
+                $logFile = $folder . DIRECTORY_SEPARATOR . 'Protokoll_' . $this->InstanceID . '.txt';
+                $line = implode("\t", [date('d.m.Y H:i:s', (int) $time), $source, $text, $file]) . "\r\n";
+                if (!is_file($logFile)) {
+                    $line = implode("\t", [$this->Translate('Time'), $this->Translate('Source'), $this->Translate('Event'), $this->Translate('File')]) . "\r\n" . $line;
+                }
+                @file_put_contents($logFile, $line, FILE_APPEND);
             }
         }
         $this->RenderLog();
@@ -1093,15 +1105,26 @@ class HikvisionPTZ extends IPSModule
             return;
         }
         $entries = array_slice(json_decode($this->ReadAttributeString('EventLog'), true) ?: [], 0, max(1, $this->ReadPropertyInteger('EventLogEntries')));
+        $td = 'padding:3px 12px 3px 0;vertical-align:top;border-bottom:1px solid rgba(128,128,128,.25);';
+        $th = 'position:sticky;top:0;background:inherit;text-align:left;padding:4px 12px 4px 0;border-bottom:2px solid rgba(128,128,128,.6);white-space:nowrap;';
         $rows = '';
         foreach ($entries as $entry) {
-            $rows .= sprintf('<tr><td style="white-space:nowrap;padding:2px 10px 2px 0;opacity:.7;vertical-align:top;">%s</td><td style="padding:2px 0;word-break:break-all;">%s</td></tr>',
-                date('d.m.Y H:i:s', (int) $entry['t']), htmlspecialchars($entry['m']));
+            $rows .= '<tr>'
+                . '<td style="' . $td . 'white-space:nowrap;">' . date('d.m.Y H:i:s', (int) $entry['t']) . '</td>'
+                . '<td style="' . $td . 'white-space:nowrap;">' . htmlspecialchars((string) ($entry['s'] ?? '')) . '</td>'
+                . '<td style="' . $td . '">' . htmlspecialchars((string) ($entry['m'] ?? '')) . '</td>'
+                . '<td style="' . $td . 'word-break:break-all;opacity:.85;">' . htmlspecialchars((string) ($entry['f'] ?? '')) . '</td>'
+                . '</tr>';
         }
         if ($rows === '') {
-            $rows = '<tr><td style="opacity:.6;">' . htmlspecialchars($this->Translate('No entries yet')) . '</td></tr>';
+            $rows = '<tr><td colspan="4" style="' . $td . 'opacity:.6;">' . htmlspecialchars($this->Translate('No entries yet')) . '</td></tr>';
         }
-        $this->SetValue('EventLog', '<div style="max-height:100%;overflow:auto;font-size:13px;"><table style="border-collapse:collapse;width:100%;">' . $rows . '</table></div>');
+        $head = '<tr>';
+        foreach (['Time', 'Source', 'Event', 'File'] as $caption) {
+            $head .= '<th style="' . $th . '">' . htmlspecialchars($this->Translate($caption)) . '</th>';
+        }
+        $head .= '</tr>';
+        $this->SetValue('EventLog', '<div style="height:100%;overflow:auto;font-size:13px;"><table style="border-collapse:collapse;width:100%;"><thead>' . $head . '</thead><tbody>' . $rows . '</tbody></table></div>');
     }
 
     /** Checks the ffmpeg installation (button in the form). */
@@ -1126,7 +1149,7 @@ class HikvisionPTZ extends IPSModule
         if ($data !== false && strlen($data) > 100) {
             $file = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s.jpg', $this->InstanceID, date('Y-m-d_H-i-s'));
             if (file_put_contents($file, $data) !== false) {
-                $this->AddLog(sprintf($this->Translate('Picture saved: %s'), $this->RelativePath($file)));
+                $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Picture saved'), $this->RelativePath($file));
             }
         }
     }
@@ -1821,7 +1844,7 @@ HTML;
         $wasActive = (bool) $this->GetValue($ident);
         $this->SetValue($ident, $active);
         if ($active && !$wasActive) {
-            $this->AddLog(sprintf($this->Translate('Camera: %s detected'), $this->Translate(self::EVENT_NAMES[$ident] ?? $ident)));
+            $this->Log($this->ReadPropertyString('CameraFolder'), sprintf($this->Translate('%s detected'), $this->Translate(self::EVENT_NAMES[$ident] ?? $ident)));
         }
 
         // Picture of the moment of the alarm (only on the rising edge, cameras repeat events every second)
@@ -1839,7 +1862,7 @@ HTML;
             if (!$this->GetValue('Recording')) {
                 $this->StartRecording();
             } else {
-                $this->AddLog(sprintf($this->Translate('Recording already running, will be extended (%s)'), $this->ReadAttributeString('RecordSource')));
+                $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Recording already running, will be extended'));
                 if ($this->ReadPropertyString('RecordTarget') !== 'local') {
                     $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
                 }
@@ -2460,7 +2483,7 @@ HTML;
     {
         if (@$this->GetIDForIdent('Connected') && $this->GetValue('Connected') !== $online) {
             $this->SetValue('Connected', $online);
-            $this->AddLog($online ? $this->Translate('Camera online') : $this->Translate('Camera not reachable'));
+            $this->Log($this->Translate('System'), $online ? $this->Translate('Camera online') : $this->Translate('Camera not reachable'));
         }
         if ($this->GetStatus() !== $status) {
             $this->SetStatus($status);

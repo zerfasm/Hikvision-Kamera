@@ -83,6 +83,7 @@ HIKPTZ_GetDeviceInfo(int $InstanzID);
 HIKPTZ_SetParkAction(int $InstanzID, bool $Aktiv, int $Sekunden, int $Preset);
 HIKPTZ_SetSmartIR(int $InstanzID, bool $Aktiv);
 HIKPTZ_SetArmed(int $InstanzID, bool $Scharf);
+HIKPTZ_AddLog(int $InstanzID, string $Ausloeser, string $Text);   // eigener Protokolleintrag
 HIKPTZ_FireTrigger(int $InstanzID, string $Name, int $Preset, bool $NurWennScharf, string $Ordner);
 HIKPTZ_StartRecording(int $InstanzID);  HIKPTZ_StopRecording(int $InstanzID);
 HIKPTZ_ReadStorage(int $InstanzID);

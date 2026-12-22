@@ -275,7 +275,20 @@
             "Also write a log file per day into the recording folder (Protokoll_<ID>.txt)": "Zusätzlich je Tag eine Protokolldatei im Aufnahmeordner schreiben (Protokoll_<ID>.txt)",
             "Clear log": "Protokoll leeren",
             "Really clear the log in the visualization?": "Protokoll in der Visualisierung wirklich leeren?",
-            "Recording already running, will be extended (%s)": "Aufnahme läuft bereits, wird verlängert (%s)"
+            "Recording already running, will be extended (%s)": "Aufnahme läuft bereits, wird verlängert (%s)",
+            "Disarmed, no recording": "Unscharf, keine Aufnahme",
+            "Move to preset %s": "Schwenk auf Preset %s",
+            "Recording already running, will be extended": "Aufnahme läuft bereits, wird verlängert",
+            "System": "System",
+            "Recording failed, file is missing (check ffmpeg)": "Aufnahme fehlgeschlagen, Datei fehlt (ffmpeg prüfen)",
+            "Recording continued": "Aufnahme fortgesetzt",
+            "Recording started": "Aufnahme gestartet",
+            "Picture saved": "Foto gespeichert",
+            "%s detected": "%s erkannt",
+            "Time": "Zeit",
+            "Source": "Auslöser",
+            "Event": "Ereignis",
+            "File": "Datei"
         }
     }
 }
