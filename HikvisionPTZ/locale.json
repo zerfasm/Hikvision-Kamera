@@ -253,7 +253,29 @@
             "Day folder format (Y = year, m = month, d = day, e.g. Y-m-d; empty = no day folders)": "Format Tagesordner (Y = Jahr, m = Monat, d = Tag, z. B. Y-m-d; leer = keine Tagesordner)",
             "Folder for camera events": "Ordner für Kamera-Ereignisse",
             "Folder (empty = name)": "Ordner (leer = Name)",
-            "Own folder per trigger (structure: folder\\day\\trigger)": "Eigener Ordner je Auslöser (Aufbau: Ordner\\Tag\\Auslöser)"
+            "Own folder per trigger (structure: folder\\day\\trigger)": "Eigener Ordner je Auslöser (Aufbau: Ordner\\Tag\\Auslöser)",
+            "active": "aktiv",
+            "inactive": "inaktiv",
+            "%s: disarmed, no recording": "%s: unscharf, keine Aufnahme",
+            "%s: move to preset %s": "%s: Schwenk auf Preset %s",
+            "failed": "fehlgeschlagen",
+            "Recording continued (%s): %s": "Aufnahme fortgesetzt (%s): %s",
+            "Recording started (%s): %s": "Aufnahme gestartet (%s): %s",
+            "No entries yet": "Noch keine Einträge",
+            "Recording finished": "Aufnahme beendet",
+            "Recording failed, file is missing: %s (check ffmpeg)": "Aufnahme fehlgeschlagen, Datei fehlt: %s (ffmpeg prüfen)",
+            "Recording on camera storage started": "Aufnahme auf Kameraspeicher gestartet",
+            "Recording on camera storage failed": "Aufnahme auf Kameraspeicher fehlgeschlagen",
+            "Picture saved: %s": "Foto gespeichert: %s",
+            "Camera: %s detected": "Kamera: %s erkannt",
+            "Camera online": "Kamera wieder erreichbar",
+            "Event log": "Ereignisprotokoll",
+            "Create event log (HTML box, shows why recordings started)": "Ereignisprotokoll anlegen (HTML-Box, zeigt warum eine Aufnahme gestartet wurde)",
+            "Entries shown": "Angezeigte Einträge",
+            "Also write a log file per day into the recording folder (Protokoll_<ID>.txt)": "Zusätzlich je Tag eine Protokolldatei im Aufnahmeordner schreiben (Protokoll_<ID>.txt)",
+            "Clear log": "Protokoll leeren",
+            "Really clear the log in the visualization?": "Protokoll in der Visualisierung wirklich leeren?",
+            "Recording already running, will be extended (%s)": "Aufnahme läuft bereits, wird verlängert (%s)"
         }
     }
 }

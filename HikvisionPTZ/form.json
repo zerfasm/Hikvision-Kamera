@@ -520,6 +520,35 @@
                     ]
                 }
             ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Event log",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "CreateEventLog",
+                    "caption": "Create event log (HTML box, shows why recordings started)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "EventLogEntries",
+                    "caption": "Entries shown",
+                    "minimum": 5,
+                    "maximum": 500
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "EventLogFile",
+                    "caption": "Also write a log file per day into the recording folder (Protokoll_<ID>.txt)"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Clear log",
+                    "confirm": "Really clear the log in the visualization?",
+                    "onClick": "HIKPTZ_ClearLog($id);"
+                }
+            ]
         }
     ],
     "actions": [

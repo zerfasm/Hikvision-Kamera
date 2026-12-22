@@ -18,6 +18,7 @@ Entwickelt für die **DS-2DE4A220IW-DE** (2 MP, 20-fach Zoom, IR, Mini-PTZ), fun
 | Scharfschaltung | Schalter „Scharf“ schaltet die ausgewählten Erkennungen gemeinsam ein/aus (z. B. per Anwesenheit) |
 | Aufnahme | Aufnahme bei Alarm auf SD-Karte oder NAS der Kamera (Start durch IP-Symcon, Stopp nach einstellbarer Zeit nach dem letzten Ereignis), manueller Aufnahme-Schalter, NAS (NFS/SMB) eintragen und formatieren, Speicherstatus und freier Platz |
 | Auslöser | Variablen aus IP-Symcon (Tür-/Fensterkontakte, Klingel) schwenken die Kamera auf ein Preset, starten bzw. verlängern die Aufnahme und machen ein Foto; je Auslöser „nur wenn scharf“ und „umkehren“ |
+| Ereignisprotokoll | HTML-Box mit Zeitstempel (Sekunden): Kamera-Ereignisse, jede Änderung der Auslöser (Tür/Fenster/Klingel), Schwenk, Scharf/Unscharf, Aufnahme gestartet/verlängert/beendet und Fotos mit Dateinamen; zusätzlich Protokolldatei je Tag im Aufnahmeordner |
 | Medien | Live-Ansicht als HTML-Box mit festem 16:9-Seitenverhältnis, Schnappschuss-Bild (auf Anforderung oder zyklisch), RTSP-Livestream (Haupt-/Sub-/Drittstream) |
 | Gerät | Verbindungstest, Modell/Firmware, Online-Status, Neustart |
 
