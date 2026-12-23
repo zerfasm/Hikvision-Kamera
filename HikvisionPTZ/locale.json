@@ -297,7 +297,9 @@
             "Search for smart tracking": "Nach Smart Tracking suchen",
             "Recording status was stuck and has been reset": "Aufnahmestatus hing und wurde zurückgesetzt",
             "Pictures per alarm (0 = during the whole recording)": "Bilder pro Alarm (0 = während der ganzen Aufnahme)",
-            "Interval": "Abstand"
+            "Interval": "Abstand",
+            "Face detection": "Gesichtserkennung",
+            "Face": "Gesicht"
         }
     }
 }

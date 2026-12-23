@@ -293,6 +293,11 @@
                             "type": "CheckBox",
                             "name": "ArmDetectTamper",
                             "caption": "Video tampering detection"
+                        },
+                        {
+                            "type": "CheckBox",
+                            "name": "ArmDetectFace",
+                            "caption": "Face detection"
                         }
                     ]
                 },

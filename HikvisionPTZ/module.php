@@ -47,18 +47,20 @@ class HikvisionPTZ extends IPSModule
         'regionexiting'       => 'EventRegionExiting',
         'tamperdetection'     => 'EventTamper',
         'shelteralarm'        => 'EventTamper',
-        'scenechangedetection'=> 'EventSceneChange'
+        'scenechangedetection'=> 'EventSceneChange',
+        'facedetection'       => 'EventFace',
+        'facedetect'          => 'EventFace'
     ];
 
     private const EVENT_NAMES = [
         'EventMotion' => 'Motion', 'EventLineCrossing' => 'Line crossing', 'EventIntrusion' => 'Intrusion',
         'EventRegionEntrance' => 'Region entrance', 'EventRegionExiting' => 'Region exiting', 'EventTamper' => 'Video tampering',
-        'EventSceneChange' => 'Scene change'
+        'EventSceneChange' => 'Scene change', 'EventFace' => 'Face'
     ];
 
     // Event triggers that get the linkage "notify surveillance center"
     private const EVENT_TRIGGERS = [
-        'VMD-1', 'linedetection-1', 'fielddetection-1', 'regionEntrance-1', 'regionExiting-1', 'tamper-1', 'scenechangedetection-1'
+        'VMD-1', 'linedetection-1', 'fielddetection-1', 'regionEntrance-1', 'regionExiting-1', 'tamper-1', 'scenechangedetection-1', 'facedetection-1'
     ];
 
     // Detection switches: ident => [ISAPI path (with %d for channel), XPath of the enabled element]
@@ -68,7 +70,8 @@ class HikvisionPTZ extends IPSModule
         'DetectIntrusion' => ['/ISAPI/Smart/FieldDetection/%d', 'FieldDetection/enabled'],
         'DetectEntrance'  => ['/ISAPI/Smart/regionEntrance/%d', 'RegionEntrance/enabled'],
         'DetectExit'      => ['/ISAPI/Smart/regionExiting/%d', 'RegionExiting/enabled'],
-        'DetectTamper'    => ['/ISAPI/System/Video/inputs/channels/%d/tamperDetection', 'TamperDetection/enabled']
+        'DetectTamper'    => ['/ISAPI/System/Video/inputs/channels/%d/tamperDetection', 'TamperDetection/enabled'],
+        'DetectFace'      => ['/ISAPI/Smart/FaceDetect/%d', 'FaceDetect/enabled']
     ];
 
     // Possible locations of "smart tracking" depending on firmware
@@ -194,6 +197,7 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyBoolean('ArmDetectEntrance', false);
         $this->RegisterPropertyBoolean('ArmDetectExit', false);
         $this->RegisterPropertyBoolean('ArmDetectTamper', false);
+        $this->RegisterPropertyBoolean('ArmDetectFace', false);
 
         // Recording / NAS
         $this->RegisterPropertyBoolean('RecordOnAlarm', true);
@@ -1680,7 +1684,7 @@ class HikvisionPTZ extends IPSModule
         }
     }
 
-    /** Enables/disables a detection, ident: DetectMotion, DetectLine, DetectIntrusion, DetectEntrance, DetectExit, DetectTamper. */
+    /** Enables/disables a detection, ident: DetectMotion, DetectLine, DetectIntrusion, DetectEntrance, DetectExit, DetectTamper, DetectFace. */
     public function SetDetection(string $Ident, bool $Enabled): bool
     {
         if (!isset(self::DETECTIONS[$Ident])) {
@@ -1689,7 +1693,7 @@ class HikvisionPTZ extends IPSModule
         }
         [$path, $xpath] = self::DETECTIONS[$Ident];
         // Smart events can only be enabled when a region/line has been drawn in the camera
-        if ($Enabled && $Ident !== 'DetectMotion') {
+        if ($Enabled && !in_array($Ident, ['DetectMotion', 'DetectFace'], true)) {
             $body = $this->Get(sprintf($path, $this->Channel()), true);
             if ($body !== false && stripos($body, '<positionX>') === false) {
                 $message = $this->Translate('No area or line is drawn for this detection yet. Please draw and save it in the camera web interface first (Configuration > Event > Smart Event).');
@@ -2215,7 +2219,8 @@ HTML;
             'DetectIntrusion' => ['Intrusion detection', 62],
             'DetectEntrance'  => ['Region entrance detection', 63],
             'DetectExit'      => ['Region exiting detection', 64],
-            'DetectTamper'    => ['Video tampering detection', 65]
+            'DetectTamper'    => ['Video tampering detection', 65],
+            'DetectFace'      => ['Face detection', 66]
         ];
         foreach ($detectVars as $ident => [$name, $pos]) {
             $this->MaintainVariable($ident, $this->Translate($name), VARIABLETYPE_BOOLEAN, '~Switch', $pos, $detect);
@@ -2232,7 +2237,8 @@ HTML;
             'EventRegionEntrance' => ['Region entrance', '~Alert', 73],
             'EventRegionExiting'  => ['Region exiting', '~Alert', 74],
             'EventTamper'         => ['Video tampering', '~Alert', 75],
-            'EventSceneChange'    => ['Scene change', '~Alert', 76]
+            'EventSceneChange'    => ['Scene change', '~Alert', 76],
+            'EventFace'           => ['Face', '~Alert', 69]
         ];
         foreach ($eventVars as $ident => [$name, $profile, $pos]) {
             $this->MaintainVariable($ident, $this->Translate($name), VARIABLETYPE_BOOLEAN, $profile, $pos, $events);
