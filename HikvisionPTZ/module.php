@@ -58,6 +58,13 @@ class HikvisionPTZ extends IPSModule
         'EventSceneChange' => 'Scene change', 'EventFace' => 'Face'
     ];
 
+    // Names of the alarm types in the "trigger" column of the event log
+    private const EVENT_LOG_NAMES = [
+        'EventMotion' => 'Motion detection', 'EventLineCrossing' => 'Line crossing detection', 'EventIntrusion' => 'Intrusion detection',
+        'EventRegionEntrance' => 'Region entrance detection', 'EventRegionExiting' => 'Region exiting detection',
+        'EventTamper' => 'Video tampering detection', 'EventSceneChange' => 'Scene change detection', 'EventFace' => 'Face detection'
+    ];
+
     // Event triggers that get the linkage "notify surveillance center"
     private const EVENT_TRIGGERS = [
         'VMD-1', 'linedetection-1', 'fielddetection-1', 'regionEntrance-1', 'regionExiting-1', 'tamper-1', 'scenechangedetection-1', 'facedetection-1'
@@ -210,11 +217,14 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyInteger('KeepDays', 30);
         $this->RegisterPropertyString('DayFolderFormat', 'Y-m-d');
         $this->RegisterPropertyBoolean('SourceFolders', true);
+        $this->RegisterPropertyBoolean('MediaFolders', true);
         $this->RegisterPropertyString('CameraFolder', 'Kamera');
         $this->RegisterAttributeString('RecordSource', '');
         $this->RegisterAttributeString('EventLog', '[]');
         $this->RegisterAttributeString('LastSegmentFile', '');
         $this->RegisterAttributeString('SegmentSource', '');
+        $this->RegisterAttributeString('RecordLabel', '');
+        $this->RegisterAttributeString('SegmentLabel', '');
         $this->RegisterPropertyBoolean('CreateEventLog', true);
         $this->RegisterPropertyInteger('EventLogEntries', 50);
         $this->RegisterPropertyBoolean('EventLogFile', true);
@@ -404,6 +414,7 @@ class HikvisionPTZ extends IPSModule
             case 'Recording':
                 if ($Value) {
                     $this->WriteAttributeString('RecordSource', $this->Translate('Manual'));
+                    $this->WriteAttributeString('RecordLabel', $this->Translate('Manual'));
                     $this->StartRecording();
                 } else {
                     $this->StopRecording();
@@ -895,6 +906,7 @@ class HikvisionPTZ extends IPSModule
             return false;
         }
         $this->WriteAttributeString('RecordSource', $Folder !== '' ? $Folder : $Name);
+        $this->WriteAttributeString('RecordLabel', $Name);
         $this->SendDebug('Trigger', $Name . ' -> preset ' . $Preset, 0);
         if ($Preset > 0) {
             $ok = $this->GotoPreset($Preset);
@@ -1008,7 +1020,7 @@ class HikvisionPTZ extends IPSModule
             return $this->StartLocalRecording();
         }
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/start/tracks/%d01', $this->Channel()), '') !== false;
-        $this->Log($this->ReadAttributeString('RecordSource'), $ok ? $this->Translate('Recording on camera storage started') : $this->Translate('Recording on camera storage failed'));
+        $this->Log($this->ReadAttributeString('RecordLabel'), $ok ? $this->Translate('Recording on camera storage started') : $this->Translate('Recording on camera storage failed'));
         if ($ok) {
             $this->WriteAttributeInteger('SegmentStart', time());
             $this->SetValue('Recording', true);
@@ -1029,14 +1041,14 @@ class HikvisionPTZ extends IPSModule
             if ($this->GetValue('Recording')) {
                 $last = $this->ReadAttributeString('LastSegmentFile');
                 $exists = $last !== '' && is_file($last) && filesize($last) > 0;
-                $this->Log($this->ReadAttributeString('SegmentSource'), $exists ? $this->Translate('Recording finished') : $this->Translate('Recording failed, file is missing (check ffmpeg)'), $this->RelativePath($last));
+                $this->Log($this->ReadAttributeString('SegmentLabel'), $exists ? $this->Translate('Recording finished') : $this->Translate('Recording failed, file is missing (check ffmpeg)'), $this->RelativePath($last));
             }
             $this->SetValue('Recording', false);
             return true;
         }
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/stop/tracks/%d01', $this->Channel()), '', true) !== false;
         if ($this->GetValue('Recording')) {
-            $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Recording finished'));
+            $this->Log($this->ReadAttributeString('RecordLabel'), $this->Translate('Recording finished'));
         }
         $this->SetValue('Recording', false);
         return $ok;
@@ -1083,11 +1095,11 @@ class HikvisionPTZ extends IPSModule
                 $this->SetValue('Recording', false);
                 $this->StartLocalRecording();
             } else {
-                $this->Log($source, $this->Translate('Recording already running, will be extended'));
+                $this->Log($this->ReadAttributeString('RecordLabel'), $this->Translate('Recording already running, will be extended'));
             }
             return;
         }
-        $this->Log($source, $this->Translate('Recording already running, will be extended'));
+        $this->Log($this->ReadAttributeString('RecordLabel'), $this->Translate('Recording already running, will be extended'));
         $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
     }
 
@@ -1098,7 +1110,7 @@ class HikvisionPTZ extends IPSModule
     }
 
     /** Folder for today's files: base folder plus a day folder in the configured date format (created if needed). */
-    private function TargetFolder(): ?string
+    private function TargetFolder(string $kind = ''): ?string
     {
         $base = rtrim($this->ReadPropertyString('LocalRecordPath'), '\\/');
         if ($base === '' || !is_dir($base) || !is_writable($base)) {
@@ -1116,6 +1128,10 @@ class HikvisionPTZ extends IPSModule
         if ($this->ReadPropertyBoolean('SourceFolders') && $source !== '') {
             $folder .= DIRECTORY_SEPARATOR . $source;
         }
+        // separate sub folders for videos and pictures
+        if ($kind !== '' && $this->ReadPropertyBoolean('MediaFolders')) {
+            $folder .= DIRECTORY_SEPARATOR . $this->Translate($kind);
+        }
         if (!is_dir($folder) && !@mkdir($folder, 0777, true)) {
             $this->LogMessage(sprintf($this->Translate('Recording folder not found or not writable: %s'), $folder), KL_ERROR);
             return null;
@@ -1126,7 +1142,7 @@ class HikvisionPTZ extends IPSModule
     /** Records the RTSP stream with ffmpeg into the local folder (one MP4 file per segment). */
     private function StartLocalRecording(): bool
     {
-        $folder = $this->TargetFolder();
+        $folder = $this->TargetFolder('Videos');
         if ($folder === null) {
             return false;
         }
@@ -1147,9 +1163,10 @@ class HikvisionPTZ extends IPSModule
         $this->WriteAttributeInteger('SegmentStart', time());
         $this->WriteAttributeString('LastSegmentFile', $file);
         $this->WriteAttributeString('SegmentSource', $this->ReadAttributeString('RecordSource'));
+        $this->WriteAttributeString('SegmentLabel', $this->ReadAttributeString('RecordLabel'));
         $this->SetValue('Recording', true);
         $this->SetTimerInterval('RecordStop', ($duration + 2) * 1000);
-        $this->Log($this->ReadAttributeString('RecordSource'), $continued ? $this->Translate('Recording continued') : $this->Translate('Recording started'), $this->RelativePath($file));
+        $this->Log($this->ReadAttributeString('RecordLabel'), $continued ? $this->Translate('Recording continued') : $this->Translate('Recording started'), $this->RelativePath($file));
         return true;
     }
 
@@ -1260,7 +1277,7 @@ class HikvisionPTZ extends IPSModule
     /** Saves the current snapshot as JPG into the recording folder. */
     private function SaveSnapshotFile(): void
     {
-        $folder = $this->TargetFolder();
+        $folder = $this->TargetFolder('Pictures');
         if ($folder === null) {
             return;
         }
@@ -1271,7 +1288,7 @@ class HikvisionPTZ extends IPSModule
                 $file = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s_%d.jpg', $this->InstanceID, date('Y-m-d_H-i-s'), $i);
             }
             if (file_put_contents($file, $data) !== false) {
-                $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Picture saved'), $this->RelativePath($file));
+                $this->Log($this->ReadAttributeString('RecordLabel'), $this->Translate('Picture saved'), $this->RelativePath($file));
             }
         }
     }
@@ -1289,7 +1306,7 @@ class HikvisionPTZ extends IPSModule
         $prefix = 'Hik_' . $this->InstanceID . '_';
         $dirs = [];
         $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($folder, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-        $iterator->setMaxDepth(4);
+        $iterator->setMaxDepth(8);
         foreach ($iterator as $item) {
             if ($item->isDir()) {
                 $dirs[] = $item->getPathname();
@@ -2008,8 +2025,9 @@ HTML;
         $ident = self::EVENT_MAP[$key];
         $wasActive = (bool) $this->GetValue($ident);
         $this->SetValue($ident, $active);
+        $cameraLabel = $this->ReadPropertyString('CameraFolder') . ': ' . $this->Translate(self::EVENT_LOG_NAMES[$ident] ?? $ident);
         if ($active && !$wasActive) {
-            $this->Log($this->ReadPropertyString('CameraFolder'), sprintf($this->Translate('%s detected'), $this->Translate(self::EVENT_NAMES[$ident] ?? $ident)));
+            $this->Log($cameraLabel, sprintf($this->Translate('%s detected'), $this->Translate(self::EVENT_NAMES[$ident] ?? $ident)));
         }
 
         // Picture of the moment of the alarm (only on the rising edge, cameras repeat events every second)
@@ -2021,6 +2039,7 @@ HTML;
         if ($active && $this->AlarmRecordingAllowed()) {
             $this->WriteAttributeInteger('LastAlarm', time());
             $this->WriteAttributeString('RecordSource', $this->ReadPropertyString('CameraFolder'));
+            $this->WriteAttributeString('RecordLabel', $cameraLabel);
             if (!$wasActive && $this->ReadPropertyBoolean('SaveAlarmSnapshots') && $this->ReadPropertyString('RecordTarget') === 'local') {
                 $this->SaveSnapshotFile();
                 $this->StartSnapshotSeries();

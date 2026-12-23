@@ -360,6 +360,11 @@
                             "caption": "Own folder per trigger (structure: folder\\day\\trigger)"
                         },
                         {
+                            "type": "CheckBox",
+                            "name": "MediaFolders",
+                            "caption": "Videos and pictures in separate sub folders"
+                        },
+                        {
                             "type": "ValidationTextBox",
                             "name": "CameraFolder",
                             "caption": "Folder for camera events"

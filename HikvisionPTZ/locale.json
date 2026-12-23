@@ -299,7 +299,11 @@
             "Pictures per alarm (0 = during the whole recording)": "Bilder pro Alarm (0 = während der ganzen Aufnahme)",
             "Interval": "Abstand",
             "Face detection": "Gesichtserkennung",
-            "Face": "Gesicht"
+            "Face": "Gesicht",
+            "Scene change detection": "Szenenwechselerkennung",
+            "Videos": "Videos",
+            "Pictures": "Fotos",
+            "Videos and pictures in separate sub folders": "Videos und Fotos in getrennten Unterordnern (…\\Tag\\Auslöser\\Videos bzw. Fotos)"
         }
     }
 }
