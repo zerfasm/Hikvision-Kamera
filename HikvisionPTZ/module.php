@@ -906,14 +906,7 @@ class HikvisionPTZ extends IPSModule
         }
         if ($this->ReadPropertyBoolean('RecordOnAlarm')) {
             $this->WriteAttributeInteger('LastAlarm', time());
-            if (!$this->RecordingRunning()) {
-                $this->StartRecording();
-            } else {
-                $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Recording already running, will be extended'));
-                if ($this->ReadPropertyString('RecordTarget') !== 'local') {
-                    $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
-                }
-            }
+            $this->AlarmRecording();
         }
         // picture after the camera has reached the preset
         $this->SetTimerInterval('TriggerSnapshot', $Preset > 0 ? 3000 : 500);
@@ -1071,6 +1064,31 @@ class HikvisionPTZ extends IPSModule
             return false;
         }
         return true;
+    }
+
+    /**
+     * Starts a recording for the current RecordSource or extends the running one.
+     * If the running video belongs to another trigger (e.g. "Schlafen" and then the front door opens),
+     * a new video is started at once in the folder of the new trigger; the old one ends by itself.
+     */
+    private function AlarmRecording(): void
+    {
+        $source = $this->ReadAttributeString('RecordSource');
+        if (!$this->RecordingRunning()) {
+            $this->StartRecording();
+            return;
+        }
+        if ($this->ReadPropertyString('RecordTarget') === 'local') {
+            if ($this->ReadAttributeString('SegmentSource') !== $source) {
+                $this->SetValue('Recording', false);
+                $this->StartLocalRecording();
+            } else {
+                $this->Log($source, $this->Translate('Recording already running, will be extended'));
+            }
+            return;
+        }
+        $this->Log($source, $this->Translate('Recording already running, will be extended'));
+        $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
     }
 
     private function AlarmRecordingAllowed(): bool
@@ -2007,14 +2025,7 @@ HTML;
                 $this->SaveSnapshotFile();
                 $this->StartSnapshotSeries();
             }
-            if (!$this->RecordingRunning()) {
-                $this->StartRecording();
-            } else {
-                $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Recording already running, will be extended'));
-                if ($this->ReadPropertyString('RecordTarget') !== 'local') {
-                    $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
-                }
-            }
+            $this->AlarmRecording();
         }
 
         $times = json_decode($this->ReadAttributeString('EventTimes'), true) ?: [];
