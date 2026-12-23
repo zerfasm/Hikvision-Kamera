@@ -247,6 +247,9 @@ class HikvisionPTZ extends IPSModule
 
         $this->CreateProfiles();
         $this->MaintainVariables();
+        if (@$this->GetIDForIdent('Recording')) {
+            $this->RecordingRunning();
+        }
 
         if (IPS_GetKernelRunlevel() !== KR_READY) {
             return;
@@ -895,7 +898,7 @@ class HikvisionPTZ extends IPSModule
         }
         if ($this->ReadPropertyBoolean('RecordOnAlarm')) {
             $this->WriteAttributeInteger('LastAlarm', time());
-            if (!$this->GetValue('Recording')) {
+            if (!$this->RecordingRunning()) {
                 $this->StartRecording();
             } else {
                 $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Recording already running, will be extended'));
@@ -966,6 +969,7 @@ class HikvisionPTZ extends IPSModule
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/start/tracks/%d01', $this->Channel()), '') !== false;
         $this->Log($this->ReadAttributeString('RecordSource'), $ok ? $this->Translate('Recording on camera storage started') : $this->Translate('Recording on camera storage failed'));
         if ($ok) {
+            $this->WriteAttributeInteger('SegmentStart', time());
             $this->SetValue('Recording', true);
             $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
         }
@@ -995,6 +999,30 @@ class HikvisionPTZ extends IPSModule
         }
         $this->SetValue('Recording', false);
         return $ok;
+    }
+
+    /**
+     * True only while a recording really runs. A "Recording" flag that is still set although its segment
+     * ended long ago (e.g. IP-Symcon or the module was restarted during a recording, which clears the stop timer)
+     * is reset here, otherwise every further alarm would only "extend" a recording that no longer exists.
+     */
+    private function RecordingRunning(): bool
+    {
+        if (!$this->GetValue('Recording')) {
+            return false;
+        }
+        $duration = max(5, $this->ReadPropertyInteger('RecordDuration'));
+        $start = $this->ReadAttributeInteger('SegmentStart');
+        if ($this->ReadPropertyString('RecordTarget') !== 'local') {
+            $start = max($start, $this->ReadAttributeInteger('LastAlarm'));
+        }
+        if (time() - $start > $duration + 15) {
+            $this->Log($this->Translate('System'), $this->Translate('Recording status was stuck and has been reset'));
+            $this->SetTimerInterval('RecordStop', 0);
+            $this->SetValue('Recording', false);
+            return false;
+        }
+        return true;
     }
 
     private function AlarmRecordingAllowed(): bool
@@ -1927,7 +1955,7 @@ HTML;
             if (!$wasActive && $this->ReadPropertyBoolean('SaveAlarmSnapshots') && $this->ReadPropertyString('RecordTarget') === 'local') {
                 $this->SaveSnapshotFile();
             }
-            if (!$this->GetValue('Recording')) {
+            if (!$this->RecordingRunning()) {
                 $this->StartRecording();
             } else {
                 $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Recording already running, will be extended'));

@@ -294,7 +294,8 @@
             "Smart tracking off": "Smart Tracking aus",
             "Smart tracking (follow object)": "Smart Tracking (Objekt folgen)",
             "Also switch smart tracking (camera follows the object) with 'Armed'": "Smart Tracking (Kamera folgt dem Objekt) zusammen mit „Scharf“ schalten",
-            "Search for smart tracking": "Nach Smart Tracking suchen"
+            "Search for smart tracking": "Nach Smart Tracking suchen",
+            "Recording status was stuck and has been reset": "Aufnahmestatus hing und wurde zurückgesetzt"
         }
     }
 }
