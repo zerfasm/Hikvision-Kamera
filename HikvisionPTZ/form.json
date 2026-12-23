@@ -401,6 +401,26 @@
                     "caption": "Also save a snapshot (JPG) into the folder at alarm start"
                 },
                 {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "SnapshotSeriesCount",
+                            "caption": "Pictures per alarm (0 = during the whole recording)",
+                            "minimum": 0,
+                            "maximum": 100
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "SnapshotSeriesInterval",
+                            "caption": "Interval",
+                            "suffix": " s",
+                            "minimum": 1,
+                            "maximum": 60
+                        }
+                    ]
+                },
+                {
                     "type": "Label",
                     "caption": "Network storage (NAS)"
                 },

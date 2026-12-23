@@ -113,6 +113,8 @@ Das Medienobjekt „Livestream“ (RTSP) bleibt zusätzlich erhalten. Die Visual
 
 ## Aufnahme auf den IP-Symcon-PC (empfohlen bei einem 24/7-PC)
 IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und auf Wunsch ein JPG je Alarm) im gewählten Ordner ab, z. B. `D:\Pictures\Cams\Aufnahmen`. Aufbau: `Aufnahmen\\<Tag>\\<Auslöser>\\`, z. B. `Aufnahmen\\2026-12-21\\Fenster Wohnen\\`. Kamera-Ereignisse landen in `Kamera`, manuelle Aufnahmen in `Manuell`. Ordner je Auslöser und Tagesformat (Standard `Y-m-d`) sind einstellbar. Dateinamen: `Hik_<InstanzID>_<Datum>_<Uhrzeit>.mp4`.
+
+**Bilderserie:** Unter „Bilder pro Alarm“ stellst du ein, wie viele JPGs je Alarm gespeichert werden (Standard 5, 1 = nur ein Bild, 0 = während der ganzen Aufnahme), unter „Abstand“ die Sekunden dazwischen (Standard 2 s). Mehrere Bilder innerhalb einer Sekunde bekommen `_2`, `_3` … angehängt.
 1. ffmpeg für Windows herunterladen (z. B. „release essentials“ von gyan.dev), nach `C:\ffmpeg` entpacken.
 2. Im Panel *Scharfschaltung und Aufnahme*: Aufnahmeziel „Dieser PC“, Ordner und Pfad `C:\ffmpeg\bin\ffmpeg.exe` eintragen, Übernehmen.
 3. Aktionsbereich *Aufnahme und NAS*: „ffmpeg prüfen“, dann „Testaufnahme“.

@@ -215,11 +215,15 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyInteger('EventLogEntries', 50);
         $this->RegisterPropertyBoolean('EventLogFile', true);
         $this->RegisterPropertyBoolean('SaveAlarmSnapshots', true);
+        $this->RegisterPropertyInteger('SnapshotSeriesCount', 5);
+        $this->RegisterPropertyInteger('SnapshotSeriesInterval', 2);
+        $this->RegisterAttributeInteger('SeriesLeft', 0);
         $this->RegisterAttributeInteger('SegmentStart', 0);
         $this->RegisterAttributeInteger('LastAlarm', 0);
         $this->RegisterPropertyString('Triggers', '[]');
         $this->RegisterAttributeString('TriggerVars', '[]');
         $this->RegisterTimer('TriggerSnapshot', 0, 'HIKPTZ_TriggerSnapshot($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('SnapshotSeries', 0, 'HIKPTZ_SnapshotSeries($_IPS[\'TARGET\']);');
         $this->RegisterPropertyString('NASAddress', '');
         $this->RegisterPropertyString('NASPath', '');
         $this->RegisterPropertyString('NASType', 'NFS');
@@ -921,6 +925,46 @@ class HikvisionPTZ extends IPSModule
         }
         if ($this->ReadPropertyBoolean('SaveAlarmSnapshots') && $this->ReadPropertyString('RecordTarget') === 'local') {
             $this->SaveSnapshotFile();
+            $this->StartSnapshotSeries();
+        }
+    }
+
+    /**
+     * Further pictures after the first alarm picture, so that at least one sharp picture is likely.
+     * SnapshotSeriesCount = total number of pictures per alarm (1 = only the first), 0 = during the whole recording.
+     */
+    private function StartSnapshotSeries(): void
+    {
+        $count = $this->ReadPropertyInteger('SnapshotSeriesCount');
+        if ($count === 1) {
+            return;
+        }
+        $left = $count === 0 ? -1 : $count - 1;
+        // a new alarm during a running series restarts the series, but never shortens it
+        $current = $this->ReadAttributeInteger('SeriesLeft');
+        if ($current === -1 || ($left !== -1 && $current > $left)) {
+            $left = $current;
+        }
+        $this->WriteAttributeInteger('SeriesLeft', $left);
+        $this->SetTimerInterval('SnapshotSeries', max(1, $this->ReadPropertyInteger('SnapshotSeriesInterval')) * 1000);
+    }
+
+    /** Timer: next picture of the series. */
+    public function SnapshotSeries(): void
+    {
+        $left = $this->ReadAttributeInteger('SeriesLeft');
+        $untilEnd = $left === -1;
+        if ((!$untilEnd && $left <= 0) || ($untilEnd && !$this->GetValue('Recording'))) {
+            $this->SetTimerInterval('SnapshotSeries', 0);
+            $this->WriteAttributeInteger('SeriesLeft', 0);
+            return;
+        }
+        $this->SaveSnapshotFile();
+        if (!$untilEnd) {
+            $this->WriteAttributeInteger('SeriesLeft', $left - 1);
+            if ($left - 1 <= 0) {
+                $this->SetTimerInterval('SnapshotSeries', 0);
+            }
         }
     }
 
@@ -1201,6 +1245,9 @@ class HikvisionPTZ extends IPSModule
         $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()), true);
         if ($data !== false && strlen($data) > 100) {
             $file = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s.jpg', $this->InstanceID, date('Y-m-d_H-i-s'));
+            for ($i = 2; is_file($file); $i++) {
+                $file = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s_%d.jpg', $this->InstanceID, date('Y-m-d_H-i-s'), $i);
+            }
             if (file_put_contents($file, $data) !== false) {
                 $this->Log($this->ReadAttributeString('RecordSource'), $this->Translate('Picture saved'), $this->RelativePath($file));
             }
@@ -1954,6 +2001,7 @@ HTML;
             $this->WriteAttributeString('RecordSource', $this->ReadPropertyString('CameraFolder'));
             if (!$wasActive && $this->ReadPropertyBoolean('SaveAlarmSnapshots') && $this->ReadPropertyString('RecordTarget') === 'local') {
                 $this->SaveSnapshotFile();
+                $this->StartSnapshotSeries();
             }
             if (!$this->RecordingRunning()) {
                 $this->StartRecording();
