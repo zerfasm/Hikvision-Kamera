@@ -65,6 +65,18 @@ class HikvisionPTZ extends IPSModule
         'EventTamper' => 'Video tampering detection', 'EventSceneChange' => 'Scene change detection', 'EventFace' => 'Face detection'
     ];
 
+    private const EVENT_SWITCHES = [
+        'EventMotion' => 'DetectMotion', 'EventLineCrossing' => 'DetectLine', 'EventIntrusion' => 'DetectIntrusion',
+        'EventRegionEntrance' => 'DetectEntrance', 'EventRegionExiting' => 'DetectExit', 'EventTamper' => 'DetectTamper',
+        'EventFace' => 'DetectFace'
+    ];
+
+    private const DETECTION_NAMES = [
+        'DetectMotion' => 'Motion detection', 'DetectLine' => 'Line crossing detection', 'DetectIntrusion' => 'Intrusion detection',
+        'DetectEntrance' => 'Region entrance detection', 'DetectExit' => 'Region exiting detection',
+        'DetectTamper' => 'Video tampering detection', 'DetectFace' => 'Face detection'
+    ];
+
     // Event triggers that get the linkage "notify surveillance center"
     private const EVENT_TRIGGERS = [
         'VMD-1', 'linedetection-1', 'fielddetection-1', 'regionEntrance-1', 'regionExiting-1', 'tamper-1', 'scenechangedetection-1', 'facedetection-1'
@@ -195,7 +207,7 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterTimer('Snapshot', 0, 'HIKPTZ_UpdateSnapshot($_IPS[\'TARGET\']);');
         $this->RegisterTimer('EventReset', 0, 'HIKPTZ_ResetEvents($_IPS[\'TARGET\']);');
         $this->RegisterTimer('RecordStop', 0, 'HIKPTZ_StopRecording($_IPS[\'TARGET\']);');
-        $this->RegisterTimer('Storage', 0, 'HIKPTZ_ReadStorage($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('Storage', 0, 'HIKPTZ_PeriodicCheck($_IPS[\'TARGET\']);');
 
         // Arming
         $this->RegisterPropertyBoolean('ArmDetectMotion', false);
@@ -985,13 +997,22 @@ class HikvisionPTZ extends IPSModule
     public function SetArmed(bool $Armed): bool
     {
         $failed = [];
+        $noAreaList = [];
         foreach (array_keys(self::DETECTIONS) as $ident) {
             if (!$this->ReadPropertyBoolean('Arm' . $ident)) {
                 continue;
             }
-            if (!$this->SetDetection($ident, $Armed)) {
-                $failed[] = $ident;
+            $noArea = false;
+            if (!$this->SwitchDetection($ident, $Armed, true, $noArea)) {
+                if ($noArea) {
+                    $noAreaList[] = $this->Translate(self::DETECTION_NAMES[$ident] ?? $ident);
+                } else {
+                    $failed[] = $this->Translate(self::DETECTION_NAMES[$ident] ?? $ident);
+                }
             }
+        }
+        if (count($noAreaList) > 0) {
+            $this->Log($this->Translate('System'), sprintf($this->Translate('Skipped, no area drawn in the camera: %s'), implode(', ', $noAreaList)));
         }
         if ($this->ReadPropertyBoolean('ArmTracking') && $this->ReadAttributeString('Tracking') !== '') {
             if (!$this->SetTracking($Armed)) {
@@ -1331,6 +1352,15 @@ class HikvisionPTZ extends IPSModule
             }
         }
         return $deleted;
+    }
+
+    /** Timer (every 10 minutes): storage status and the real state of the detection switches in the camera. */
+    public function PeriodicCheck(): void
+    {
+        $this->ReadStorage();
+        if ($this->ReadPropertyBoolean('EnableDetectionSwitches')) {
+            $this->ReadDetectionSettings();
+        }
     }
 
     /** Reads status and free space of SD card / NAS. */
@@ -1722,6 +1752,12 @@ class HikvisionPTZ extends IPSModule
     /** Enables/disables a detection, ident: DetectMotion, DetectLine, DetectIntrusion, DetectEntrance, DetectExit, DetectTamper, DetectFace. */
     public function SetDetection(string $Ident, bool $Enabled): bool
     {
+        return $this->SwitchDetection($Ident, $Enabled, false);
+    }
+
+    /** $quiet: no PHP warning (used when arming, the result is reported once in the event log). */
+    private function SwitchDetection(string $Ident, bool $Enabled, bool $quiet, bool &$noArea = false): bool
+    {
         if (!isset(self::DETECTIONS[$Ident])) {
             trigger_error(sprintf('Unknown detection: %s', $Ident), E_USER_WARNING);
             return false;
@@ -1731,6 +1767,10 @@ class HikvisionPTZ extends IPSModule
         if ($Enabled && !in_array($Ident, ['DetectMotion', 'DetectFace'], true)) {
             $body = $this->Get(sprintf($path, $this->Channel()), true);
             if ($body !== false && stripos($body, '<positionX>') === false) {
+                $noArea = true;
+                if ($quiet) {
+                    return false;
+                }
                 $message = $this->Translate('No area or line is drawn for this detection yet. Please draw and save it in the camera web interface first (Configuration > Event > Smart Event).');
                 $this->LogMessage($message, KL_WARNING);
                 trigger_error($message, E_USER_WARNING);
@@ -2023,6 +2063,15 @@ HTML;
             return;
         }
         $ident = self::EVENT_MAP[$key];
+
+        // Detection switched off in IP-Symcon: ignore its events (no log, no recording),
+        // even if the camera still sends them (e.g. switched on again in the web interface)
+        $switch = self::EVENT_SWITCHES[$ident] ?? '';
+        if ($active && $switch !== '' && $this->ReadPropertyBoolean('EnableDetectionSwitches')
+            && ($switchID = @$this->GetIDForIdent($switch)) && !IPS_GetObject($switchID)['ObjectIsHidden'] && !$this->GetValue($switch)) {
+            $this->SendDebug('Event', $type . ' ignored, detection is switched off', 0);
+            return;
+        }
         $wasActive = (bool) $this->GetValue($ident);
         $this->SetValue($ident, $active);
         $cameraLabel = $this->ReadPropertyString('CameraFolder') . ': ' . $this->Translate(self::EVENT_LOG_NAMES[$ident] ?? $ident);

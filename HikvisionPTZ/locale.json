@@ -303,7 +303,8 @@
             "Scene change detection": "Szenenwechselerkennung",
             "Videos": "Videos",
             "Pictures": "Fotos",
-            "Videos and pictures in separate sub folders": "Videos und Fotos in getrennten Unterordnern (…\\Tag\\Auslöser\\Videos bzw. Fotos)"
+            "Videos and pictures in separate sub folders": "Videos und Fotos in getrennten Unterordnern (…\\Tag\\Auslöser\\Videos bzw. Fotos)",
+            "Skipped, no area drawn in the camera: %s": "Übersprungen, in der Kamera ist kein Bereich gezeichnet: %s"
         }
     }
 }
