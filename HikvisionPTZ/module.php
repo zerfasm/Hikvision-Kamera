@@ -1263,12 +1263,12 @@ class HikvisionPTZ extends IPSModule
         }
         $entries = array_slice(json_decode($this->ReadAttributeString('EventLog'), true) ?: [], 0, max(1, $this->ReadPropertyInteger('EventLogEntries')));
         $td = 'padding:3px 12px 3px 0;vertical-align:top;border-bottom:1px solid rgba(128,128,128,.25);';
-        $th = 'position:sticky;top:0;background:inherit;text-align:left;padding:4px 12px 4px 0;border-bottom:2px solid rgba(128,128,128,.6);white-space:nowrap;';
+        $th = 'text-align:left;padding:4px 12px 4px 0;border-bottom:2px solid rgba(128,128,128,.6);white-space:nowrap;';
         $rows = '';
         foreach ($entries as $entry) {
             $rows .= '<tr>'
                 . '<td style="' . $td . 'white-space:nowrap;">' . date('d.m.Y H:i:s', (int) $entry['t']) . '</td>'
-                . '<td style="' . $td . 'white-space:nowrap;">' . htmlspecialchars((string) ($entry['s'] ?? '')) . '</td>'
+                . '<td style="' . $td . '">' . htmlspecialchars((string) ($entry['s'] ?? '')) . '</td>'
                 . '<td style="' . $td . '">' . htmlspecialchars((string) ($entry['m'] ?? '')) . '</td>'
                 . '<td style="' . $td . 'word-break:break-all;opacity:.85;">' . htmlspecialchars((string) ($entry['f'] ?? '')) . '</td>'
                 . '</tr>';
@@ -1281,7 +1281,13 @@ class HikvisionPTZ extends IPSModule
             $head .= '<th style="' . $th . '">' . htmlspecialchars($this->Translate($caption)) . '</th>';
         }
         $head .= '</tr>';
-        $this->SetValue('EventLog', '<div style="height:100%;overflow:auto;font-size:13px;"><table style="border-collapse:collapse;width:100%;"><thead>' . $head . '</thead><tbody>' . $rows . '</tbody></table></div>');
+        // Header in its own table above the scroll area, so the rows never run through it (works with every theme)
+        $cols = '<colgroup><col style="width:17%"><col style="width:25%"><col style="width:30%"><col style="width:28%"></colgroup>';
+        $table = 'border-collapse:collapse;width:100%;table-layout:fixed;';
+        $this->SetValue('EventLog', '<div style="height:100%;display:flex;flex-direction:column;font-size:13px;">'
+            . '<div style="flex:none;overflow-y:hidden;scrollbar-gutter:stable;"><table style="' . $table . '">' . $cols . '<thead>' . $head . '</thead></table></div>'
+            . '<div style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;"><table style="' . $table . '">' . $cols . '<tbody>' . $rows . '</tbody></table></div>'
+            . '</div>');
     }
 
     /** Checks the ffmpeg installation (button in the form). */
