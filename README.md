@@ -38,7 +38,20 @@ Pegel erscheinen wie in der Weboberfläche der Kamera nur zum passenden Modus:
 ### Kamera vorbereiten (Weboberfläche der Kamera)
 - *Konfiguration → Netzwerk → Erweitert → Integrationsprotokoll*: **ISAPI aktivieren** (bei neuerer Firmware standardmäßig an).
 - Am besten einen eigenen Benutzer (Rolle *Operator*) für IP-Symcon anlegen. Für Bildeinstellungen, Erkennungen und Ereignis-Einrichtung braucht der Benutzer die entsprechenden Rechte („Parameter-Einstellungen“), für die Einrichtung des Alarmservers ggf. *Administrator*.
-- Authentifizierung: Digest (Standard) wird unterstützt, Basic ebenfalls.
+- Authentifizierung: Über HTTP meldet sich das Modul nur mit **Digest** an, damit das Passwort nie lesbar übertragen wird. Basic ist nur über HTTPS erlaubt. In der Kamera unter *System → Sicherheit → Authentifizierung* „digest“ einstellen (für Web und RTSP).
+
+## Sicherheit
+- **HTTPS verwenden:** In der Kamera *Netzwerk → Erweitert → HTTPS* einschalten, im Modul „HTTPS verwenden“ und Port 443. Neue Instanzen schlagen HTTPS bereits vor. Bestehende Instanzen laufen unverändert weiter, melden bei HTTP aber eine Warnung.
+- **Zertifikat speichern:** Kameras haben meist ein selbst ausgestelltes Zertifikat. Mit „Zertifikat der Kamera speichern“ merkt sich das Modul dessen Fingerabdruck. Danach prüft es bei jeder Verbindung, ob die Kamera dasselbe Zertifikat zeigt, **bevor** Benutzername und Passwort gesendet werden. Bei einer Abweichung wird nicht verbunden (Status „Kamerazertifikat stimmt nicht …“). Bekommt die Kamera absichtlich ein neues Zertifikat (z. B. nach Zurücksetzen), das Zertifikat einfach neu speichern.
+- **Eigener Benutzer für den Stream:** Für Livestream und ffmpeg-Aufnahme muss das RTSP-Passwort in der Stream-Adresse stehen. ffmpeg bietet dafür keinen anderen zuverlässigen Weg. Während einer Aufnahme kann es daher in der Prozessliste des PCs sichtbar sein. Deshalb in der Kamera unter *System → Benutzerverwaltung* einen eigenen Benutzer (Typ *Benutzer*) anlegen, dem nur das Recht **Live-Ansicht** gegeben wird, und ihn im Modul unter „Stream-Benutzername / Stream-Passwort“ eintragen. Leer = Hauptbenutzer.
+- **Live-Ansicht:** Die Adresse des Livebilds enthält einen Zufallsschlüssel. Mit „Neuen Schlüssel erzeugen“ wird er gewechselt, die alte Adresse funktioniert dann nicht mehr.
+- **Ereignisse absichern:** „Nur Ereignisse von der IP-Adresse der Kamera annehmen“ eingeschaltet lassen. Zusätzlich kann ein **Ereignisschlüssel** in der Ereignisadresse verwendet werden: Häkchen setzen, Übernehmen, dann „Ereignisbenachrichtigung in der Kamera einrichten“ erneut klicken. Das Ergebnis zeigt, ob die Kamera den Schlüssel übernommen hat. Falls nicht, den Schlüssel wieder ausschalten, sonst kommen keine Ereignisse mehr an. Sind Absenderprüfung und Schlüssel beide aus, warnt das Modul.
+
+## Datenschutz
+- Aufnahmen nur so lange wie nötig aufbewahren. Neue Instanzen löschen nach **3 Tagen**, bestehende behalten ihre Einstellung.
+- Ein **Hinweisschild** auf die Videoüberwachung anbringen.
+- Öffentliche Bereiche (Straße, Gehweg, Nachbargrundstücke) in der Kamera mit **Privatzonen** abdecken (*Bild → Privatzonenmaskierung*). Öffentlichen Raum nicht ohne Grund aufnehmen.
+- Aufnahmeordner werden nur für den Besitzer und seine Gruppe angelegt (Rechte 0750, unter Linux wirksam). Unter Windows gelten die Rechte des übergeordneten Ordners.
 
 ## Ereignisse einrichten
 1. Im Panel *Ereignisse* „Ereignisse der Kamera empfangen“ aktivieren, IP-Adresse des IP-Symcon-Servers und Port (Standard 3777) eintragen, Übernehmen.
@@ -57,6 +70,9 @@ Hinweis: Bewegungsmeldungen sendet Hikvision nur als „aktiv“. Die Variablen 
 ## PHP-Befehle (Präfix `HIKPTZ_`)
 
 ```php
+HIKPTZ_SaveCertificate(int $InstanzID);                      // Zertifikat der Kamera speichern (HTTPS)
+HIKPTZ_ClearCertificate(int $InstanzID);                     // gespeichertes Zertifikat löschen
+HIKPTZ_NewLiveToken(int $InstanzID);                         // neuer Schlüssel für die Live-Ansicht
 HIKPTZ_Move(int $InstanzID, int $Richtung);                   // 0..8
 HIKPTZ_ContinuousMove(int $InstanzID, int $Pan, int $Tilt, int $Zoom);   // -100..100
 HIKPTZ_MomentaryMove(int $InstanzID, int $Pan, int $Tilt, int $Zoom, int $DauerMs);

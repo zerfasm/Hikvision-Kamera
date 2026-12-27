@@ -168,7 +168,15 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyBoolean('VerifySSL', false);
         $this->RegisterPropertyString('Username', 'admin');
         $this->RegisterPropertyString('Password', '');
+        // optional own camera user for RTSP (live stream / ffmpeg recording), empty = user above
+        $this->RegisterPropertyString('StreamUsername', '');
+        $this->RegisterPropertyString('StreamPassword', '');
         $this->RegisterPropertyInteger('Channel', 1);
+        // public key pin of the camera certificate (HTTPS), saved by button
+        $this->RegisterAttributeString('CertPin', '');
+        $this->RegisterAttributeString('CertFingerprint', '');
+        // 0 = defaults for new instances not yet applied
+        $this->RegisterAttributeInteger('DefaultsVersion', 0);
         $this->RegisterPropertyInteger('Timeout', 5);
 
         // Control
@@ -194,6 +202,8 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyInteger('SymconPort', 3777);
         $this->RegisterPropertyInteger('EventResetTime', 10);
         $this->RegisterPropertyBoolean('CheckEventSource', true);
+        $this->RegisterPropertyBoolean('UseEventKey', false);
+        $this->RegisterAttributeString('EventKey', '');
 
         $this->RegisterAttributeString('Presets', '[]');
         $this->RegisterAttributeString('EventTimes', '{}');
@@ -285,6 +295,30 @@ class HikvisionPTZ extends IPSModule
             return;
         }
 
+        // New instances (no camera entered yet): suggest HTTPS and a short retention time.
+        // Existing instances keep their settings unchanged.
+        if ($this->ReadAttributeInteger('DefaultsVersion') === 0) {
+            $this->WriteAttributeInteger('DefaultsVersion', 1);
+            if ($this->ReadPropertyString('Host') === '' && function_exists('IPS_SetProperty')) {
+                IPS_SetProperty($this->InstanceID, 'UseHTTPS', true);
+                IPS_SetProperty($this->InstanceID, 'Port', 443);
+                IPS_SetProperty($this->InstanceID, 'KeepDays', 3);
+                IPS_ApplyChanges($this->InstanceID);
+                return;
+            }
+        }
+
+        if ($this->ReadPropertyString('Host') !== '') {
+            if (!$this->ReadPropertyBoolean('UseHTTPS')) {
+                $this->LogMessage($this->Translate('Connection to the camera uses HTTP without encryption. Please switch to HTTPS (see configuration, section Connection).'), KL_WARNING);
+            } elseif ($this->ReadAttributeString('CertPin') === '' && !$this->ReadPropertyBoolean('VerifySSL')) {
+                $this->LogMessage($this->Translate('HTTPS is used, but the camera certificate is not checked yet. Please save it with the button "Save camera certificate".'), KL_WARNING);
+            }
+            if ($this->ReadPropertyBoolean('EnableEvents') && !$this->ReadPropertyBoolean('CheckEventSource') && !$this->ReadPropertyBoolean('UseEventKey')) {
+                $this->LogMessage($this->Translate('Warning: events are accepted from every device in the network (sender check and event key are off). Anyone in the network can trigger alarms and recordings.'), KL_WARNING);
+            }
+        }
+
         if ($this->ReadPropertyString('Host') === '') {
             $this->SetTimerInterval('Update', 0);
             $this->SetTimerInterval('Snapshot', 0);
@@ -349,6 +383,25 @@ class HikvisionPTZ extends IPSModule
                 foreach ($element['items'] as &$item) {
                     if (($item['name'] ?? '') === 'HookInfo') {
                         $item['caption'] = sprintf($this->Translate('WebHook of this instance: %s'), $hookUrl);
+                    }
+                    if (($item['name'] ?? '') === 'EventSecurityWarning') {
+                        $item['visible'] = !$this->ReadPropertyBoolean('CheckEventSource') && !$this->ReadPropertyBoolean('UseEventKey');
+                    }
+                }
+            }
+        }
+        foreach ($form['elements'] as &$element) {
+            if (($element['name'] ?? '') === 'ConnectionPanel') {
+                foreach ($element['items'] as &$item) {
+                    if (($item['name'] ?? '') === 'HTTPWarning') {
+                        $item['visible'] = !$this->ReadPropertyBoolean('UseHTTPS');
+                    }
+                    if (($item['name'] ?? '') === 'CertInfo') {
+                        $fp = $this->ReadAttributeString('CertFingerprint');
+                        $item['caption'] = $fp !== ''
+                            ? sprintf($this->Translate('Saved camera certificate (SHA-256): %s'), $fp)
+                            : $this->Translate('No camera certificate saved yet.');
+                        $item['visible'] = $this->ReadPropertyBoolean('UseHTTPS');
                     }
                 }
             }
@@ -1153,7 +1206,7 @@ class HikvisionPTZ extends IPSModule
         if ($kind !== '' && $this->ReadPropertyBoolean('MediaFolders')) {
             $folder .= DIRECTORY_SEPARATOR . $this->Translate($kind);
         }
-        if (!is_dir($folder) && !@mkdir($folder, 0777, true)) {
+        if (!is_dir($folder) && !@mkdir($folder, 0750, true)) {
             $this->LogMessage(sprintf($this->Translate('Recording folder not found or not writable: %s'), $folder), KL_ERROR);
             return null;
         }
@@ -1169,12 +1222,13 @@ class HikvisionPTZ extends IPSModule
         }
         $duration = max(5, $this->ReadPropertyInteger('RecordDuration'));
         $file = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s.mp4', $this->InstanceID, date('Y-m-d_H-i-s'));
+        [$streamUser, $streamPassword] = $this->StreamCredentials();
         $url = sprintf('rtsp://%s:%s@%s:%d/Streaming/Channels/%d%02d',
-            rawurlencode($this->ReadPropertyString('Username')), rawurlencode($this->ReadPropertyString('Password')),
+            rawurlencode($streamUser), rawurlencode($streamPassword),
             $this->ReadPropertyString('Host'), $this->ReadPropertyInteger('RTSPPort'), $this->Channel(), $this->ReadPropertyInteger('LocalRecordStream'));
         $args = sprintf('-hide_banner -loglevel error -rtsp_transport tcp -i "%s" -t %d -an -c:v copy -movflags +faststart -y "%s"', $url, $duration, $file);
         $ffmpeg = $this->ReadPropertyString('FFmpegPath');
-        $this->SendDebug('Recording', $ffmpeg . ' ' . str_replace(rawurlencode($this->ReadPropertyString('Password')), '***', $args), 0);
+        $this->SendDebug('Recording', $ffmpeg . ' ' . str_replace(rawurlencode($streamPassword), '***', $args), 0);
         if (function_exists('IPS_Execute')) {
             IPS_Execute($ffmpeg, $args, false, false);
         } else {
@@ -1236,7 +1290,7 @@ class HikvisionPTZ extends IPSModule
                 if ($format !== '') {
                     $folder .= DIRECTORY_SEPARATOR . trim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, preg_replace('/[:*?"<>|]/', '-', date($format))), '\\/');
                     if (!is_dir($folder)) {
-                        @mkdir($folder, 0777, true);
+                        @mkdir($folder, 0750, true);
                     }
                 }
                 $logFile = $folder . DIRECTORY_SEPARATOR . 'Protokoll_' . $this->InstanceID . '.txt';
@@ -1803,7 +1857,7 @@ class HikvisionPTZ extends IPSModule
         }
         $isIP = filter_var($symconHost, FILTER_VALIDATE_IP) !== false;
         $hostValues = [
-            'HttpHostNotification/url'                      => $this->HookPath(),
+            'HttpHostNotification/url'                      => $this->EventURL(),
             'HttpHostNotification/protocolType'             => 'HTTP',
             'HttpHostNotification/parameterFormatType'      => 'XML',
             'HttpHostNotification/addressingFormatType'     => $isIP ? 'ipaddress' : 'hostname',
@@ -1817,12 +1871,18 @@ class HikvisionPTZ extends IPSModule
         $ok = $this->ModifyResource($hostPath, $hostValues, true, true);
         if (!$ok) {
             $xml = sprintf('<HttpHostNotification version="2.0" xmlns="%s"><id>1</id><url>%s</url><protocolType>HTTP</protocolType><parameterFormatType>XML</parameterFormatType><addressingFormatType>%s</addressingFormatType>%s<portNo>%d</portNo><httpAuthenticationMethod>none</httpAuthenticationMethod></HttpHostNotification>',
-                self::XMLNS, htmlspecialchars($this->HookPath(), ENT_XML1), $isIP ? 'ipaddress' : 'hostname',
+                self::XMLNS, htmlspecialchars($this->EventURL(), ENT_XML1), $isIP ? 'ipaddress' : 'hostname',
                 $isIP ? '<ipAddress>' . htmlspecialchars($symconHost, ENT_XML1) . '</ipAddress>' : '<hostName>' . htmlspecialchars($symconHost, ENT_XML1) . '</hostName>',
                 $this->ReadPropertyInteger('SymconPort'));
             $ok = $this->Put($hostPath, $xml) !== false;
         }
         $report[] = ($ok ? '✔ ' : '✘ ') . $this->Translate('Alarm server (HTTP host)') . ': ' . $symconHost . ':' . $this->ReadPropertyInteger('SymconPort') . $this->HookPath();
+        if ($ok && $this->ReadPropertyBoolean('UseEventKey')) {
+            // check whether the camera kept the key in the address
+            $stored = $this->Get($hostPath, true);
+            $kept = $stored !== false && strpos(html_entity_decode($stored, ENT_XML1), 'key=' . $this->ReadAttributeString('EventKey')) !== false;
+            $report[] = ($kept ? '✔ ' : '✘ ') . ($kept ? $this->Translate('Event key accepted by the camera') : $this->Translate('The camera did not accept the event key. Switch off "Event key" so that events keep arriving, and leave the sender check on.'));
+        }
 
         foreach (self::EVENT_TRIGGERS as $trigger) {
             $result = $this->AddCenterLinkage($trigger);
@@ -1918,13 +1978,24 @@ class HikvisionPTZ extends IPSModule
     /** Returns the RTSP URL (incl. credentials) of the configured stream. */
     public function GetStreamURL(): string
     {
+        [$user, $password] = $this->StreamCredentials();
         return sprintf('rtsp://%s:%s@%s:%d/Streaming/Channels/%d%02d',
-            rawurlencode($this->ReadPropertyString('Username')),
-            rawurlencode($this->ReadPropertyString('Password')),
+            rawurlencode($user),
+            rawurlencode($password),
             $this->ReadPropertyString('Host'),
             $this->ReadPropertyInteger('RTSPPort'),
             $this->Channel(),
             $this->ReadPropertyInteger('StreamChannel'));
+    }
+
+    /** Credentials for RTSP: own stream user if entered, otherwise the main user. */
+    private function StreamCredentials(): array
+    {
+        $user = $this->ReadPropertyString('StreamUsername');
+        if ($user === '') {
+            return [$this->ReadPropertyString('Username'), $this->ReadPropertyString('Password')];
+        }
+        return [$user, $this->ReadPropertyString('StreamPassword')];
     }
 
     // ------------------------------------------------------------------
@@ -1937,6 +2008,16 @@ class HikvisionPTZ extends IPSModule
         if (substr($uri, -9) === '/snapshot') {
             $this->ServeSnapshot();
             return;
+        }
+
+        if ($this->ReadPropertyBoolean('UseEventKey')) {
+            $key = $this->ReadAttributeString('EventKey');
+            if ($key === '' || !hash_equals($key, (string) ($_GET['key'] ?? ''))) {
+                $this->SendDebug('WebHook', 'Rejected request without valid event key', 0);
+                http_response_code(403);
+                echo 'Forbidden';
+                return;
+            }
         }
 
         if ($this->ReadPropertyBoolean('CheckEventSource')) {
@@ -1999,6 +2080,14 @@ class HikvisionPTZ extends IPSModule
         header('Content-Type: image/jpeg');
         header('Cache-Control: no-store, no-cache, must-revalidate');
         echo $data;
+    }
+
+    /** Creates a new key for the live view; the old address stops working at once. */
+    public function NewLiveToken(): void
+    {
+        $this->WriteAttributeString('LiveToken', bin2hex(random_bytes(16)));
+        $this->UpdateLiveView();
+        echo $this->Translate('New key created. The live view was rewritten; open views reload with the new key.');
     }
 
     /** Writes the HTML box of the live view: picture in the correct aspect ratio, refreshed continuously. */
@@ -2121,6 +2210,20 @@ HTML;
             return $m[1];
         }
         return null;
+    }
+
+    /** Address the camera sends its events to (with random key if enabled). */
+    private function EventURL(): string
+    {
+        if (!$this->ReadPropertyBoolean('UseEventKey')) {
+            return $this->HookPath();
+        }
+        $key = $this->ReadAttributeString('EventKey');
+        if ($key === '') {
+            $key = bin2hex(random_bytes(16));
+            $this->WriteAttributeString('EventKey', $key);
+        }
+        return $this->HookPath() . '?key=' . $key;
     }
 
     private function HookPath(): string
@@ -2647,6 +2750,55 @@ HTML;
         return $this->Request('PUT', $path, $body, $quiet);
     }
 
+    /**
+     * Reads the certificate of the camera (without sending user name or password) and saves its fingerprint.
+     * From then on every connection is checked against it before credentials are sent.
+     */
+    public function SaveCertificate(): void
+    {
+        if (!$this->ReadPropertyBoolean('UseHTTPS') || $this->ReadPropertyString('Host') === '') {
+            echo $this->Translate('Please enable HTTPS, enter the camera and apply the changes first.');
+            return;
+        }
+        $ch = curl_init(sprintf('https://%s:%d/', $this->ReadPropertyString('Host'), $this->ReadPropertyInteger('Port')));
+        curl_setopt_array($ch, [
+            CURLOPT_NOBODY         => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CERTINFO       => true,
+            CURLOPT_CONNECTTIMEOUT => max(1, $this->ReadPropertyInteger('Timeout')),
+            CURLOPT_TIMEOUT        => max(1, $this->ReadPropertyInteger('Timeout')) + 5,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => 0
+        ]);
+        curl_exec($ch);
+        $info = curl_getinfo($ch, CURLINFO_CERTINFO);
+        $error = curl_error($ch);
+        curl_close($ch);
+        $pem = is_array($info) && isset($info[0]['Cert']) ? (string) $info[0]['Cert'] : '';
+        $key = $pem !== '' ? @openssl_pkey_get_public($pem) : false;
+        $details = $key !== false ? openssl_pkey_get_details($key) : false;
+        if ($details === false || !isset($details['key'])) {
+            echo $this->Translate('The certificate of the camera could not be read.') . ($error !== '' ? ' (' . $error . ')' : '');
+            return;
+        }
+        $der = base64_decode(preg_replace('/-----[^-]+-----|\s+/', '', $details['key']));
+        $pin = base64_encode(hash('sha256', $der, true));
+        $fingerprint = strtoupper(implode(':', str_split((string) openssl_x509_fingerprint($pem, 'sha256'), 2)));
+        $this->WriteAttributeString('CertPin', $pin);
+        $this->WriteAttributeString('CertFingerprint', $fingerprint);
+        $this->UpdateFormField('CertInfo', 'caption', sprintf($this->Translate('Saved camera certificate (SHA-256): %s'), $fingerprint));
+        echo sprintf($this->Translate("Certificate saved.\n\nSHA-256: %s\n\nFrom now on the module only connects if the camera shows this certificate."), $fingerprint);
+    }
+
+    /** Deletes the saved certificate (e.g. after the camera got a new certificate on purpose). */
+    public function ClearCertificate(): void
+    {
+        $this->WriteAttributeString('CertPin', '');
+        $this->WriteAttributeString('CertFingerprint', '');
+        $this->UpdateFormField('CertInfo', 'caption', $this->Translate('No camera certificate saved yet.'));
+        echo $this->Translate('Saved certificate deleted.');
+    }
+
     /** Performs an ISAPI request. Returns the response body or false. */
     private function Request(string $method, string $path, ?string $body = null, bool $quiet = false)
     {
@@ -2661,7 +2813,8 @@ HTML;
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST  => $method,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPAUTH       => CURLAUTH_DIGEST | CURLAUTH_BASIC,
+            // Basic would send the password readable; only allowed through the encrypted HTTPS connection
+            CURLOPT_HTTPAUTH       => $https ? (CURLAUTH_DIGEST | CURLAUTH_BASIC) : CURLAUTH_DIGEST,
             CURLOPT_USERPWD        => $this->ReadPropertyString('Username') . ':' . $this->ReadPropertyString('Password'),
             CURLOPT_CONNECTTIMEOUT => max(1, $this->ReadPropertyInteger('Timeout')),
             CURLOPT_TIMEOUT        => max(1, $this->ReadPropertyInteger('Timeout')) + 5,
@@ -2669,6 +2822,11 @@ HTML;
             CURLOPT_SSL_VERIFYHOST => $this->ReadPropertyBoolean('VerifySSL') ? 2 : 0,
             CURLOPT_HTTPHEADER     => ['Content-Type: application/xml; charset="UTF-8"']
         ]);
+        // Saved certificate: checked during the TLS handshake, i.e. before user name and password are sent
+        $pin = $this->ReadAttributeString('CertPin');
+        if ($https && $pin !== '') {
+            curl_setopt($ch, CURLOPT_PINNEDPUBLICKEY, 'sha256//' . $pin);
+        }
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
@@ -2677,8 +2835,14 @@ HTML;
         $response = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
+        $errno = curl_errno($ch);
         curl_close($ch);
 
+        if ($response === false && $errno === 90) { // CURLE_SSL_PINNEDPUBKEYNOTMATCH
+            $this->SetConnection(false, 202);
+            $this->LogMessage($this->Translate('The camera certificate does not match the saved certificate. No connection was made and no password was sent. If the camera got a new certificate on purpose, save it again; otherwise check the network.'), KL_ERROR);
+            return false;
+        }
         if ($response === false) {
             $this->SendDebug('Error', $error, 0);
             $this->SetConnection(false, 200);
@@ -2694,7 +2858,7 @@ HTML;
         if ($code === 401) {
             $this->SetConnection(false, 201);
             if (!$quiet) {
-                $this->LogMessage($this->Translate('Authentication failed. Check user name and password.'), KL_ERROR);
+                $this->LogMessage($this->Translate('Authentication failed. Check user name and password.') . ($https ? '' : ' ' . $this->Translate('Over HTTP only digest authentication is used; set the camera to "digest" or switch to HTTPS.')), KL_ERROR);
             }
             return false;
         }

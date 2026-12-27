@@ -33,6 +33,32 @@
                     ]
                 },
                 {
+                    "type": "Label",
+                    "name": "HTTPWarning",
+                    "caption": "⚠ HTTP is not encrypted. Please enable HTTPS in the camera (Network > Advanced > HTTPS) and here (port 443)."
+                },
+                {
+                    "type": "Label",
+                    "name": "CertInfo",
+                    "caption": "No camera certificate saved yet."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "caption": "Save camera certificate",
+                            "onClick": "HIKPTZ_SaveCertificate($id);"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "Delete saved certificate",
+                            "onClick": "HIKPTZ_ClearCertificate($id);",
+                            "confirm": "Delete the saved certificate? Until it is saved again, the certificate is not checked."
+                        }
+                    ]
+                },
+                {
                     "type": "RowLayout",
                     "items": [
                         {
@@ -44,6 +70,25 @@
                             "type": "PasswordTextBox",
                             "name": "Password",
                             "caption": "Password"
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Optional: own camera user only for the live stream and the recording (RTSP). The RTSP password can be visible in the process list of the PC during a recording, so use a user with the right \"Live view\" only. Empty = user above."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "StreamUsername",
+                            "caption": "Stream user name"
+                        },
+                        {
+                            "type": "PasswordTextBox",
+                            "name": "StreamPassword",
+                            "caption": "Stream password"
                         }
                     ]
                 },
@@ -67,7 +112,8 @@
                         }
                     ]
                 }
-            ]
+            ],
+            "name": "ConnectionPanel"
         },
         {
             "type": "ExpansionPanel",
@@ -144,6 +190,12 @@
                             ]
                         }
                     ]
+                },
+                {
+                    "type": "Button",
+                    "caption": "Create new key for the live view",
+                    "onClick": "HIKPTZ_NewLiveToken($id);",
+                    "confirm": "Create a new key? The old live view address stops working."
                 },
                 {
                     "type": "CheckBox",
@@ -245,6 +297,16 @@
                     "type": "CheckBox",
                     "name": "CheckEventSource",
                     "caption": "Only accept events from the camera's IP address"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UseEventKey",
+                    "caption": "Event key: random key in the event address (then click \"Set up event notification on the camera\" again)"
+                },
+                {
+                    "type": "Label",
+                    "name": "EventSecurityWarning",
+                    "caption": "⚠ Sender check and event key are off: every device in the network can trigger alarms and recordings."
                 }
             ]
         },
@@ -404,6 +466,10 @@
                             "maximum": 3650
                         }
                     ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Data protection: keep recordings only as long as needed (recommended: a few days). Put up a notice sign, mask public areas (street, pavement, neighbours) with privacy masks in the camera (Image > Privacy mask), and do not record public space without reason."
                 },
                 {
                     "type": "CheckBox",
@@ -844,6 +910,11 @@
             "code": 201,
             "icon": "error",
             "caption": "Authentication failed (user name/password)"
+        },
+        {
+            "code": 202,
+            "icon": "error",
+            "caption": "Camera certificate does not match the saved certificate"
         }
     ]
 }
