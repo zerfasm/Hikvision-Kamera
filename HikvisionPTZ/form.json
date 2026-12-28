@@ -497,6 +497,91 @@
                     ]
                 },
                 {
+                    "type": "Select",
+                    "name": "PictureSource",
+                    "caption": "Where the pictures come from (recording target: this PC)",
+                    "options": [
+                        {
+                            "caption": "From the running video (recommended)",
+                            "value": 0
+                        },
+                        {
+                            "caption": "From the running video, key frames only (less CPU load)",
+                            "value": 1
+                        },
+                        {
+                            "caption": "Single snapshots from the camera (as before 3.1)",
+                            "value": 2
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Pictures at the front door and doorbell (events of the alarm system, from version 1.9.22)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "DoorPictures",
+                    "caption": "Front door: save pictures at every opening, also without video and disarmed"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "DoorFolder",
+                    "caption": "Front door: own picture folder (empty = recording folder)",
+                    "width": "500px"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "DoorCount",
+                            "caption": "Pictures per opening",
+                            "minimum": 1
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "DoorInterval",
+                            "caption": "Interval",
+                            "suffix": " s",
+                            "minimum": 1,
+                            "maximum": 60
+                        }
+                    ]
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "BellFolder",
+                    "caption": "Doorbell: own picture folder (empty = recording folder)",
+                    "width": "500px"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "BellCount",
+                            "caption": "Pictures per ring",
+                            "minimum": 1
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "BellInterval",
+                            "caption": "Interval",
+                            "suffix": " s",
+                            "minimum": 1,
+                            "maximum": 60
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "BellPreset",
+                            "caption": "Preset for the doorbell (0 = do not move)",
+                            "minimum": 0,
+                            "maximum": 300
+                        }
+                    ]
+                },
+                {
                     "type": "Label",
                     "caption": "Network storage (NAS)"
                 },

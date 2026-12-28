@@ -1,0 +1,52 @@
+# Changelog – Hikvision PTZ für IP-Symcon
+
+Jede Änderung wird hier festgehalten: Version, Datum, was geändert wurde, warum, und was nach dem Update einzustellen ist.
+Neueste Version oben.
+
+## 3.8 – 28.12.2026
+
+Grundlage: 3.1 vom 28.12.2026. Übernommen wurden die Änderungen der früheren Zwischenstände 3.2 bis 3.7. Die Nummer 3.8 folgt auf diese Zwischenstände, damit keine Version doppelt vorkommt.
+
+### Geändert
+- **Alarmart im Protokoll (aus 3.2):** In der Spalte „Auslöser“ steht bei Kamera-Alarmen jetzt die Erkennung, z. B. „Kamera: Einbruchserkennung“. Bei Auslösern aus IP-Symcon steht deren Name. *Warum:* Man sieht, welcher Alarm eine Aufnahme gestartet hat. Der Ordner bleibt „Kamera“.
+- **Videos und Fotos getrennt (aus 3.3):** Im Aufnahmeordner gibt es den Aufbau `Tag\Auslöser\Videos` und `Tag\Auslöser\Fotos`. Das ist abschaltbar mit „Videos und Fotos in getrennten Unterordnern“. Die eigenen Ordner für Haustür und Klingel behalten ihren Aufbau `Ordner\Tag`. Das automatische Löschen gilt auch für die neuen Unterordner.
+- **Scharfschalten ohne Warnung (aus 3.4):** Erkennungen ohne gezeichneten Bereich werden beim Scharfschalten übersprungen, ohne PHP-Warnung im Meldungsfenster. Im Protokoll steht dann einmal, welche es waren.
+- **Ausgeschaltete Erkennungen ignorieren (aus 3.5):** Ist ein Erkennungsschalter in IP-Symcon aus, erzeugen dessen Meldungen keinen Eintrag, kein Video und keine Bilder mehr. Außerdem liest das Modul alle 10 Minuten den echten Zustand der Schalter aus der Kamera. *Warum:* Bewegungsmeldungen wurden trotz Schalter „aus“ aufgezeichnet.
+- **Protokoll-Überschrift (aus 3.6):** Die Überschrift steht fest über der Liste, die Zeilen laufen beim Scrollen nicht mehr hinein.
+- **Sicherheit (aus 3.7):**
+  - Über HTTP meldet sich das Modul nur noch mit Digest an, Basic nur über HTTPS. Neue Instanzen schlagen HTTPS mit Port 443 vor. Bestehende Instanzen laufen weiter wie eingestellt und zeigen bei HTTP eine Warnung.
+  - „Zertifikat der Kamera speichern“: Das Modul prüft danach bei jeder Verbindung das Zertifikat, bevor ein Passwort gesendet wird. Weicht es ab, verbindet das Modul nicht.
+  - Optionale eigene Zugangsdaten für den Stream (Livestream und ffmpeg-Aufnahme). ffmpeg braucht das Passwort in der Stream-Adresse, deshalb ein Kamerabenutzer nur mit dem Recht „Live-Ansicht“.
+  - Knopf „Neuen Schlüssel erzeugen“ für die Live-Ansicht.
+  - Option „Ereignisschlüssel“ in der Ereignisadresse, mit Prüfung, ob die Kamera ihn übernimmt. Warnung, wenn Absenderprüfung und Schlüssel beide aus sind.
+- **Datenschutz (aus 3.7):** Neue Instanzen löschen Aufnahmen nach 3 Tagen, bestehende behalten ihren Wert. Neue Ordner bekommen die Rechte 0750 (wirkt unter Linux). Hinweise auf Hinweisschild, Privatzonen und öffentlichen Raum in Formular und README.
+
+### Nicht übernommen
+- **Eigenes Video je Auslöser (frühere Zwischenversion 3.1):** In 3.1 vom 28.12.2026 läuft bewusst nie eine zweite Aufnahme. Das Folgevideo geht in den Ordner des neuen Auslösers. Dieses Verhalten bleibt.
+
+### Nach dem Update einstellen
+- In der Kamera HTTPS einschalten (*Netzwerk → Erweitert → HTTPS*) und unter *System → Sicherheit → Authentifizierung* für Web und RTSP „digest“ wählen.
+- Im Modul „HTTPS verwenden“ anhaken, Port 443, Übernehmen, dann „Zertifikat der Kamera speichern“.
+- In der Kamera einen Benutzer nur mit „Live-Ansicht“ anlegen und als Stream-Benutzer eintragen.
+- Optional „Ereignisschlüssel“ anhaken, Übernehmen, „Ereignisbenachrichtigung in der Kamera einrichten“ erneut klicken.
+- Ältere Videos und Bilder bleiben, wo sie sind. Neue kommen in `Videos` bzw. `Fotos`.
+- „Löschen nach“ bei Bedarf senken, z. B. auf 3 Tage.
+
+## 3.1 – 28.12.2026
+
+Verbindliche Ausgangsbasis für alle weiteren Versionen.
+
+### Geändert
+- **Bilder aus dem laufenden Video:** Während einer Aufnahme (Aufnahmeziel „Dieser PC“) legt ffmpeg aus demselben Stream jede Sekunde ein Zwischenbild ab. Die Bilder für Haustür, Klingel und Alarm werden daraus im eingestellten Abstand (Standard 2 Sekunden) entnommen, statt als zusätzliche Schnappschüsse bei der Kamera abgerufen zu werden. Nur das erste Bild eines Ereignisses kommt noch direkt von der Kamera, weil das Video 1 bis 3 Sekunden Anlauf braucht. Die Zwischenbilder werden nach der Aufnahme gelöscht.
+  - *Warum:* Die Kamera liefert nur noch das Video. Das Video ruckelt nicht mehr durch Zusatzabrufe.
+- **Folgevideo ohne Lücke:** Kommen während einer Aufnahme weitere Ereignisse, startet das nächste Video etwa 3 Sekunden vor dem Ende des laufenden. Die Videos überlappen sich also kurz, statt eine Lücke zu lassen.
+- **Haustür und Klingel getrennt:** Für beide gibt es einen eigenen Bildordner (mit Tagesordner), eigene Anzahl und eigenen Abstand der Bilder je Ereignis, für die Klingel zusätzlich ein Preset. Leerer Ordner = Aufnahmeordner. Alte Bilder in diesen Ordnern werden nach derselben Frist „Löschen nach“ wie die Aufnahmen entfernt.
+- **Haustür ohne Video:** Mit „Haustür: bei jedem Öffnen Bilder ablegen“ werden bei jedem Öffnen Bilder gespeichert, auch wenn sie unscharf sind, ohne dass ein Video startet.
+- **Klingeln während einer Aufnahme:** Es gibt sofort Bilder aus dem laufenden Video.
+- **Zusammenspiel mit der Alarmanlage ab 1.9.22:** Neuer Befehl `HIKPTZ_FireEvent(InstanzID, Art, Name, Preset, Video)` mit Art `alarm`, `door` oder `bell`. Die Alarmanlage löst darüber aus und verschickt selbst die Telegram-Nachricht. Ihre interne Kamera bleibt bei „Extern“ still (Einstellung in der Alarmanlage, nicht in diesem Modul).
+- Neue Einstellung „Woher die Bilder kommen“: aus dem laufenden Video (empfohlen), nur Schlüsselbilder (weniger CPU-Last) oder einzelne Schnappschüsse wie vor 3.1.
+
+### Nach dem Update einstellen
+- Aufnahmeziel „Dieser PC“ und ein gültiger ffmpeg-Pfad sind nötig, damit die Bilder aus dem Video kommen.
+- Unter „Haustür“ und „Klingel“ Ordner, Anzahl und Abstand eintragen, bei der Klingel das Preset.
+- In der Alarmanlage (ab 1.9.22) die Kamera auf „Extern“ stellen und diese Instanz auswählen.

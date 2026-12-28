@@ -300,11 +300,17 @@
             "Interval": "Abstand",
             "Face detection": "Gesichtserkennung",
             "Face": "Gesicht",
-            "Scene change detection": "Szenenwechselerkennung",
-            "Videos": "Videos",
-            "Pictures": "Fotos",
-            "Videos and pictures in separate sub folders": "Videos und Fotos in getrennten Unterordnern (…\\Tag\\Auslöser\\Videos bzw. Fotos)",
-            "Skipped, no area drawn in the camera: %s": "Übersprungen, in der Kamera ist kein Bereich gezeichnet: %s",
+            "Where the pictures come from (recording target: this PC)": "Woher die Bilder kommen (Aufnahmeziel „Dieser PC“)",
+            "From the running video (recommended)": "Aus dem laufenden Video (empfohlen)",
+            "From the running video, key frames only (less CPU load)": "Aus dem laufenden Video, nur Schlüsselbilder (weniger Rechenlast)",
+            "Single snapshots from the camera (as before 3.1)": "Einzelne Schnappschüsse der Kamera (wie vor 3.1)",
+            "Pictures at the front door and doorbell (events of the alarm system, from version 1.9.22)": "Bilder an Haustür und Klingel (Ereignisse der Alarmanlage ab Version 1.9.22)",
+            "Front door: save pictures at every opening, also without video and disarmed": "Haustür: bei jedem Öffnen Bilder ablegen, auch ohne Video und unscharf",
+            "Front door: own picture folder (empty = recording folder)": "Haustür: eigener Bildordner (leer = Aufnahmeordner)",
+            "Pictures per opening": "Bilder pro Öffnen",
+            "Doorbell: own picture folder (empty = recording folder)": "Klingel: eigener Bildordner (leer = Aufnahmeordner)",
+            "Pictures per ring": "Bilder pro Klingeln",
+            "Preset for the doorbell (0 = do not move)": "Preset beim Klingeln (0 = nicht schwenken)",
             "Connection to the camera uses HTTP without encryption. Please switch to HTTPS (see configuration, section Connection).": "Die Verbindung zur Kamera nutzt HTTP ohne Verschlüsselung. Bitte auf HTTPS umstellen (Konfiguration, Bereich Verbindung).",
             "HTTPS is used, but the camera certificate is not checked yet. Please save it with the button \"Save camera certificate\".": "HTTPS ist aktiv, aber das Zertifikat der Kamera wird noch nicht geprüft. Bitte mit der Schaltfläche „Zertifikat der Kamera speichern“ speichern.",
             "Warning: events are accepted from every device in the network (sender check and event key are off). Anyone in the network can trigger alarms and recordings.": "Warnung: Ereignisse werden von jedem Gerät im Netzwerk angenommen (Absenderprüfung und Ereignisschlüssel sind aus). Jeder im Netzwerk kann Alarme und Aufnahmen auslösen.",
@@ -331,7 +337,12 @@
             "Create a new key? The old live view address stops working.": "Neuen Schlüssel erzeugen? Die alte Adresse der Live-Ansicht funktioniert dann nicht mehr.",
             "Event key: random key in the event address (then click \"Set up event notification on the camera\" again)": "Ereignisschlüssel: Zufallsschlüssel in der Ereignisadresse (danach „Ereignisbenachrichtigung in der Kamera einrichten“ erneut klicken)",
             "⚠ Sender check and event key are off: every device in the network can trigger alarms and recordings.": "⚠ Absenderprüfung und Ereignisschlüssel sind aus: Jedes Gerät im Netzwerk kann Alarme und Aufnahmen auslösen.",
-            "Data protection: keep recordings only as long as needed (recommended: a few days). Put up a notice sign, mask public areas (street, pavement, neighbours) with privacy masks in the camera (Image > Privacy mask), and do not record public space without reason.": "Datenschutz: Aufnahmen nur so lange wie nötig aufbewahren (empfohlen: wenige Tage). Hinweisschild anbringen, öffentliche Bereiche (Straße, Gehweg, Nachbarn) in der Kamera mit Privatzonen abdecken (Bild > Privatzonenmaskierung) und öffentlichen Raum nicht ohne Grund aufnehmen."
+            "Data protection: keep recordings only as long as needed (recommended: a few days). Put up a notice sign, mask public areas (street, pavement, neighbours) with privacy masks in the camera (Image > Privacy mask), and do not record public space without reason.": "Datenschutz: Aufnahmen nur so lange wie nötig aufbewahren (empfohlen: wenige Tage). Hinweisschild anbringen, öffentliche Bereiche (Straße, Gehweg, Nachbarn) in der Kamera mit Privatzonen abdecken (Bild > Privatzonenmaskierung) und öffentlichen Raum nicht ohne Grund aufnehmen.",
+            "Videos": "Videos",
+            "Pictures": "Fotos",
+            "Videos and pictures in separate sub folders": "Videos und Fotos in getrennten Unterordnern (…\\Tag\\Auslöser\\Videos bzw. Fotos)",
+            "Skipped, no area drawn in the camera: %s": "Übersprungen, in der Kamera ist kein Bereich gezeichnet: %s",
+            "Scene change detection": "Szenenwechselerkennung"
         }
     }
 }

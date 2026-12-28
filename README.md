@@ -53,6 +53,7 @@ Pegel erscheinen wie in der Weboberfläche der Kamera nur zum passenden Modus:
 - Öffentliche Bereiche (Straße, Gehweg, Nachbargrundstücke) in der Kamera mit **Privatzonen** abdecken (*Bild → Privatzonenmaskierung*). Öffentlichen Raum nicht ohne Grund aufnehmen.
 - Aufnahmeordner werden nur für den Besitzer und seine Gruppe angelegt (Rechte 0750, unter Linux wirksam). Unter Windows gelten die Rechte des übergeordneten Ordners.
 
+
 ## Ereignisse einrichten
 1. Im Panel *Ereignisse* „Ereignisse der Kamera empfangen“ aktivieren, IP-Adresse des IP-Symcon-Servers und Port (Standard 3777) eintragen, Übernehmen.
 2. Aktionsbereich *Ereignisse → Ereignisbenachrichtigung in der Kamera einrichten* klicken. Das Modul trägt den WebHook `/hook/hikptz<InstanzID>` als Alarmserver (HTTP-Host) ein und aktiviert bei allen unterstützten Ereignissen „Überwachungszentrum benachrichtigen“.
@@ -70,9 +71,9 @@ Hinweis: Bewegungsmeldungen sendet Hikvision nur als „aktiv“. Die Variablen 
 ## PHP-Befehle (Präfix `HIKPTZ_`)
 
 ```php
-HIKPTZ_SaveCertificate(int $InstanzID);                      // Zertifikat der Kamera speichern (HTTPS)
-HIKPTZ_ClearCertificate(int $InstanzID);                     // gespeichertes Zertifikat löschen
-HIKPTZ_NewLiveToken(int $InstanzID);                         // neuer Schlüssel für die Live-Ansicht
+HIKPTZ_SaveCertificate(int $InstanzID);                      // Zertifikat der Kamera speichern (HTTPS, ab 3.8)
+HIKPTZ_ClearCertificate(int $InstanzID);                     // gespeichertes Zertifikat löschen (ab 3.8)
+HIKPTZ_NewLiveToken(int $InstanzID);                         // neuer Schlüssel für die Live-Ansicht (ab 3.8)
 HIKPTZ_Move(int $InstanzID, int $Richtung);                   // 0..8
 HIKPTZ_ContinuousMove(int $InstanzID, int $Pan, int $Tilt, int $Zoom);   // -100..100
 HIKPTZ_MomentaryMove(int $InstanzID, int $Pan, int $Tilt, int $Zoom, int $DauerMs);
@@ -103,6 +104,7 @@ HIKPTZ_SetTracking(int $InstanzID, bool $Aktiv);
 HIKPTZ_SetArmed(int $InstanzID, bool $Scharf);
 HIKPTZ_AddLog(int $InstanzID, string $Ausloeser, string $Text);   // eigener Protokolleintrag
 HIKPTZ_FireTrigger(int $InstanzID, string $Name, int $Preset, bool $NurWennScharf, string $Ordner);
+HIKPTZ_FireEvent(int $InstanzID, string $Art, string $Name, int $Preset, bool $Video);   // Art 'alarm', 'door' oder 'bell' (ab 3.1)
 HIKPTZ_StartRecording(int $InstanzID);  HIKPTZ_StopRecording(int $InstanzID);
 HIKPTZ_ReadStorage(int $InstanzID);
 HIKPTZ_ShowRaw(int $InstanzID, string $Pfade);   // Diagnose, nur lesen
@@ -128,14 +130,22 @@ Die Variable **„Live-Ansicht“** (HTML-Box) zeigt das Kamerabild immer im ein
 Das Medienobjekt „Livestream“ (RTSP) bleibt zusätzlich erhalten. Die Visualisierung zieht es aber auf die Kachelgröße, deshalb ist es nur in einer Kachel mit passendem Format unverzerrt.
 
 ## Aufnahme auf den IP-Symcon-PC (empfohlen bei einem 24/7-PC)
-IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und auf Wunsch ein JPG je Alarm) im gewählten Ordner ab, z. B. `D:\Pictures\Cams\Aufnahmen`. Aufbau: `Aufnahmen\\<Tag>\\<Auslöser>\\`, z. B. `Aufnahmen\\2026-12-21\\Fenster Wohnen\\`. Kamera-Ereignisse landen in `Kamera`, manuelle Aufnahmen in `Manuell`. Ordner je Auslöser und Tagesformat (Standard `Y-m-d`) sind einstellbar. Videos und Fotos liegen darunter getrennt in `Videos` und `Fotos` (abschaltbar). Dateinamen: `Hik_<InstanzID>_<Datum>_<Uhrzeit>.mp4`.
+IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und auf Wunsch ein JPG je Alarm) im gewählten Ordner ab, z. B. `D:\Pictures\Cams\Aufnahmen`. Aufbau: `Aufnahmen\\<Tag>\\<Auslöser>\\`, z. B. `Aufnahmen\\2026-12-21\\Fenster Wohnen\\`. Kamera-Ereignisse landen in `Kamera`, manuelle Aufnahmen in `Manuell`. Ordner je Auslöser und Tagesformat (Standard `Y-m-d`) sind einstellbar. Ab 3.8 liegen Videos und Fotos darunter getrennt in `Videos` und `Fotos` (abschaltbar), z. B. `Aufnahmen\\2026-12-21\\Kamera\\Videos\\`. Die eigenen Ordner für Haustür und Klingel behalten ihren Aufbau `Ordner\\<Tag>\\`. Im Protokoll steht bei Kamera-Alarmen die Art, z. B. „Kamera: Einbruchserkennung“. Dateinamen: `Hik_<InstanzID>_<Datum>_<Uhrzeit>.mp4`.
+
+**Bilder aus dem Video (ab 3.1):** Während einer Aufnahme holt das Modul die Bilder aus dem laufenden Video, statt sie einzeln bei der Kamera abzurufen. ffmpeg legt dafür jede Sekunde ein Bild in einem temporären Ordner ab, nach der Aufnahme werden diese Zwischenbilder gelöscht. Die Kamera muss so nur das Video liefern. Nur das erste Bild eines Ereignisses kommt direkt von der Kamera, weil das Video 1 bis 3 Sekunden Anlauf braucht. Auch Live-Ansicht und Schnappschuss-Bild nutzen während der Aufnahme diese Bilder. Liefert ffmpeg nichts, werden wie früher einzelne Schnappschüsse geholt. Einstellung „Woher die Bilder kommen“:
+- **Aus dem laufenden Video** (Standard): jede Sekunde ein neues Bild. Der PC muss das Video dafür mitrechnen.
+- **Nur Schlüsselbilder:** weniger Rechenlast, neue Bilder kommen aber nur so oft, wie die Kamera Schlüsselbilder schickt (I-Frame-Intervall, oft alle 2 bis 4 s).
+- **Einzelne Schnappschüsse:** wie vor 3.1.
+
+**Haustür und Klingel (ab 3.1):** Die Alarmanlage ab 1.9.22 meldet beide getrennt. Dafür gibt es je einen eigenen Bildordner (Aufbau `Ordner\<Tag>\`), Anzahl und Abstand, für die Klingel auch ein Preset. Leerer Ordner = Aufnahmeordner. Videos liegen immer im Aufnahmeordner. „Haustür: bei jedem Öffnen Bilder ablegen“ gilt für das Öffnen ohne Video, mit Video gibt es immer Bilder.
 
 **Bilderserie:** Unter „Bilder pro Alarm“ stellst du ein, wie viele JPGs je Alarm gespeichert werden (Standard 5, 1 = nur ein Bild, 0 = während der ganzen Aufnahme), unter „Abstand“ die Sekunden dazwischen (Standard 2 s). Mehrere Bilder innerhalb einer Sekunde bekommen `_2`, `_3` … angehängt.
 1. ffmpeg für Windows herunterladen (z. B. „release essentials“ von gyan.dev), nach `C:\ffmpeg` entpacken.
 2. Im Panel *Scharfschaltung und Aufnahme*: Aufnahmeziel „Dieser PC“, Ordner und Pfad `C:\ffmpeg\bin\ffmpeg.exe` eintragen, Übernehmen.
 3. Aktionsbereich *Aufnahme und NAS*: „ffmpeg prüfen“, dann „Testaufnahme“.
-- Jede Datei ist so lang wie die eingestellte Aufnahmedauer; kommen währenddessen weitere Alarme, folgt direkt die nächste Datei.
-- Dateien dieser Instanz, die älter als die eingestellten Tage sind, werden automatisch gelöscht; leere alte Tagesordner verschwinden mit. Fremde Dateien und Ordner bleiben unberührt.
+- Jede Datei ist so lang wie die eingestellte Aufnahmedauer; kommen währenddessen weitere Ereignisse, folgt die nächste Datei. Sie beginnt ab 3.1 etwa 3 s vor dem Ende der vorigen, damit nichts fehlt. Es läuft nie eine zweite Aufnahme wegen eines anderen Auslösers.
+- Von Hand gestoppt: Die laufende Datei wird noch zu Ende geschrieben, es folgt keine weitere.
+- Dateien dieser Instanz, die älter als die eingestellten Tage sind, werden automatisch gelöscht; leere alte Tagesordner verschwinden mit. Fremde Dateien und Ordner bleiben unberührt. Ausnahme ab 3.1: In den eigenen Ordnern für Haustür und Klingel löscht das Modul nach derselben Frist auch die alten Bilder des Kamera-Moduls der Alarmanlage (`Haustuer_…`, `Klingel_…`).
 
 ## Aufnahme auf NAS einrichten
 1. Auf dem NAS eine Freigabe anlegen (NFS: Schreibrecht für die IP der Kamera; SMB: eigener Benutzer). Hikvision braucht eine **leere** Freigabe.

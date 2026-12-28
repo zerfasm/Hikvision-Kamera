@@ -19,6 +19,7 @@ declare(strict_types=1);
  *  - Detection switches (motion, line crossing, intrusion, region entrance/exit)
  *  - Event reception via WebHook (camera "notify surveillance center")
  *  - Snapshot image and RTSP live stream as media objects
+ *  - Recording with ffmpeg; pictures of an event are taken from the running recording (since 3.1)
  */
 class HikvisionPTZ extends IPSModule
 {
@@ -58,13 +59,15 @@ class HikvisionPTZ extends IPSModule
         'EventSceneChange' => 'Scene change', 'EventFace' => 'Face'
     ];
 
-    // Names of the alarm types in the "trigger" column of the event log
+    // Event triggers that get the linkage "notify surveillance center"
+    // 3.8 (from 3.2): names of the alarm types in the "trigger" column of the event log
     private const EVENT_LOG_NAMES = [
         'EventMotion' => 'Motion detection', 'EventLineCrossing' => 'Line crossing detection', 'EventIntrusion' => 'Intrusion detection',
         'EventRegionEntrance' => 'Region entrance detection', 'EventRegionExiting' => 'Region exiting detection',
         'EventTamper' => 'Video tampering detection', 'EventSceneChange' => 'Scene change detection', 'EventFace' => 'Face detection'
     ];
 
+    // 3.8 (from 3.5): event => switch of its detection
     private const EVENT_SWITCHES = [
         'EventMotion' => 'DetectMotion', 'EventLineCrossing' => 'DetectLine', 'EventIntrusion' => 'DetectIntrusion',
         'EventRegionEntrance' => 'DetectEntrance', 'EventRegionExiting' => 'DetectExit', 'EventTamper' => 'DetectTamper',
@@ -77,7 +80,6 @@ class HikvisionPTZ extends IPSModule
         'DetectTamper' => 'Video tampering detection', 'DetectFace' => 'Face detection'
     ];
 
-    // Event triggers that get the linkage "notify surveillance center"
     private const EVENT_TRIGGERS = [
         'VMD-1', 'linedetection-1', 'fielddetection-1', 'regionEntrance-1', 'regionExiting-1', 'tamper-1', 'scenechangedetection-1', 'facedetection-1'
     ];
@@ -253,13 +255,22 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyBoolean('SaveAlarmSnapshots', true);
         $this->RegisterPropertyInteger('SnapshotSeriesCount', 5);
         $this->RegisterPropertyInteger('SnapshotSeriesInterval', 2);
-        $this->RegisterAttributeInteger('SeriesLeft', 0);
+        // Since 3.1: 0 = pictures from the running recording, 1 = only its key frames (less CPU), 2 = single snapshots of the camera
+        $this->RegisterPropertyInteger('PictureSource', 0);
+        $this->RegisterPropertyBoolean('DoorPictures', false);
+        $this->RegisterPropertyString('DoorFolder', '');
+        $this->RegisterPropertyInteger('DoorCount', 5);
+        $this->RegisterPropertyInteger('DoorInterval', 2);
+        $this->RegisterPropertyInteger('BellPreset', 0);
+        $this->RegisterPropertyString('BellFolder', '');
+        $this->RegisterPropertyInteger('BellCount', 5);
+        $this->RegisterPropertyInteger('BellInterval', 2);
+        $this->RegisterAttributeString('PictureJobs', '{}');
         $this->RegisterAttributeInteger('SegmentStart', 0);
         $this->RegisterAttributeInteger('LastAlarm', 0);
         $this->RegisterPropertyString('Triggers', '[]');
         $this->RegisterAttributeString('TriggerVars', '[]');
-        $this->RegisterTimer('TriggerSnapshot', 0, 'HIKPTZ_TriggerSnapshot($_IPS[\'TARGET\']);');
-        $this->RegisterTimer('SnapshotSeries', 0, 'HIKPTZ_SnapshotSeries($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('Pictures', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'PictureTimer\', 0);');
         $this->RegisterPropertyString('NASAddress', '');
         $this->RegisterPropertyString('NASPath', '');
         $this->RegisterPropertyString('NASType', 'NFS');
@@ -290,6 +301,9 @@ class HikvisionPTZ extends IPSModule
         if (@$this->GetIDForIdent('Recording')) {
             $this->RecordingRunning();
         }
+        // Series that were interrupted by a restart are not continued
+        $this->WriteAttributeString('PictureJobs', '{}');
+        $this->SetTimerInterval('Pictures', 0);
 
         if (IPS_GetKernelRunlevel() !== KR_READY) {
             return;
@@ -470,6 +484,9 @@ class HikvisionPTZ extends IPSModule
             case 'ZoomFactor':
                 $this->MoveAbsolute($this->GetValue('Azimuth'), $this->GetValue('Elevation'), (float) $Value);
                 return;
+            case 'PictureTimer':
+                $this->TakePictures();
+                return;
             case 'Snapshot':
                 $this->UpdateSnapshot();
                 return;
@@ -479,7 +496,6 @@ class HikvisionPTZ extends IPSModule
             case 'Recording':
                 if ($Value) {
                     $this->WriteAttributeString('RecordSource', $this->Translate('Manual'));
-                    $this->WriteAttributeString('RecordLabel', $this->Translate('Manual'));
                     $this->StartRecording();
                 } else {
                     $this->StopRecording();
@@ -959,7 +975,7 @@ class HikvisionPTZ extends IPSModule
     }
 
     /**
-     * Same as an event from the camera: move to preset, record (or extend the running recording), take a picture.
+     * Same as an event from the camera: record (or extend the running recording), move to preset, take pictures.
      * Can also be called from scripts, e.g. HIKPTZ_FireTrigger(12345, 'Klingel', 1, false, 'Klingel');
      * $Folder: sub folder for the files of this trigger (empty = name).
      */
@@ -970,76 +986,275 @@ class HikvisionPTZ extends IPSModule
             $this->Log($Name, $this->Translate('Disarmed, no recording'));
             return false;
         }
-        $this->WriteAttributeString('RecordSource', $Folder !== '' ? $Folder : $Name);
-        $this->WriteAttributeString('RecordLabel', $Name);
-        $this->SendDebug('Trigger', $Name . ' -> preset ' . $Preset, 0);
-        if ($Preset > 0) {
-            $ok = $this->GotoPreset($Preset);
-            $this->Log($Name, sprintf($this->Translate('Move to preset %s'), $this->PresetLabel($Preset)) . ($ok ? '' : ' – ' . $this->Translate('failed')));
-        }
-        if (@$this->GetIDForIdent('LastEvent')) {
-            $this->SetValue('LastEvent', $Name);
-            $this->SetValue('LastEventTime', time());
-        }
-        if ($this->ReadPropertyBoolean('RecordOnAlarm')) {
-            $this->WriteAttributeInteger('LastAlarm', time());
-            $this->AlarmRecording();
-        }
-        // picture after the camera has reached the preset
-        $this->SetTimerInterval('TriggerSnapshot', $Preset > 0 ? 3000 : 500);
+        $this->Trigger('alarm', $Name, $Preset, $Folder !== '' ? $Folder : $Name, true);
         return true;
     }
 
-    /** Timer: picture after a trigger. */
-    public function TriggerSnapshot(): void
-    {
-        $this->SetTimerInterval('TriggerSnapshot', 0);
-        if ($this->ReadPropertyBoolean('CreateSnapshot')) {
-            $this->UpdateSnapshot();
-        }
-        if ($this->ReadPropertyBoolean('SaveAlarmSnapshots') && $this->ReadPropertyString('RecordTarget') === 'local') {
-            $this->SaveSnapshotFile();
-            $this->StartSnapshotSeries();
-        }
-    }
-
     /**
-     * Further pictures after the first alarm picture, so that at least one sharp picture is likely.
-     * SnapshotSeriesCount = total number of pictures per alarm (1 = only the first), 0 = during the whole recording.
+     * Since 3.1, for the alarm system: $Kind = "alarm", "door" or "bell" (own picture folder, number and interval each).
+     * $Record = false: only pictures, no video. Works armed and disarmed.
+     * Example: HIKPTZ_FireEvent(12345, 'bell', 'Klingel', 0, true);
      */
-    private function StartSnapshotSeries(): void
+    public function FireEvent(string $Kind, string $Name, int $Preset, bool $Record): bool
     {
-        $count = $this->ReadPropertyInteger('SnapshotSeriesCount');
-        if ($count === 1) {
-            return;
+        if (!isset(self::PICTURE_KINDS[$Kind])) {
+            return false;
         }
-        $left = $count === 0 ? -1 : $count - 1;
-        // a new alarm during a running series restarts the series, but never shortens it
-        $current = $this->ReadAttributeInteger('SeriesLeft');
-        if ($current === -1 || ($left !== -1 && $current > $left)) {
-            $left = $current;
+        if ($Kind === 'bell' && $Preset <= 0) {
+            $Preset = $this->ReadPropertyInteger('BellPreset');
         }
-        $this->WriteAttributeInteger('SeriesLeft', $left);
-        $this->SetTimerInterval('SnapshotSeries', max(1, $this->ReadPropertyInteger('SnapshotSeriesInterval')) * 1000);
+        if ($Kind === 'door' && !$Record && !$this->ReadPropertyBoolean('DoorPictures')) {
+            $this->SendDebug('Trigger', $Name . ': pictures without video are switched off', 0);
+            return true;
+        }
+        $this->Trigger($Kind, $Name, $Preset, $Name, $Record);
+        return true;
     }
 
-    /** Timer: next picture of the series. */
-    public function SnapshotSeries(): void
+    private function Trigger(string $kind, string $name, int $preset, string $source, bool $record): void
     {
-        $left = $this->ReadAttributeInteger('SeriesLeft');
-        $untilEnd = $left === -1;
-        if ((!$untilEnd && $left <= 0) || ($untilEnd && !$this->GetValue('Recording'))) {
-            $this->SetTimerInterval('SnapshotSeries', 0);
-            $this->WriteAttributeInteger('SeriesLeft', 0);
-            return;
+        $this->SendDebug('Trigger', $kind . ' ' . $name . ' -> preset ' . $preset, 0);
+        if (@$this->GetIDForIdent('LastEvent')) {
+            $this->SetValue('LastEvent', $name);
+            $this->SetValue('LastEventTime', time());
         }
-        $this->SaveSnapshotFile();
-        if (!$untilEnd) {
-            $this->WriteAttributeInteger('SeriesLeft', $left - 1);
-            if ($left - 1 <= 0) {
-                $this->SetTimerInterval('SnapshotSeries', 0);
+        // Recording first, it needs a moment to start
+        if ($record && $this->ReadPropertyBoolean('RecordOnAlarm')) {
+            $this->RecordOrExtend($source, true, $name);
+        }
+        $this->StartPictures($kind, $source, $preset, $name);
+        if ($preset > 0) {
+            $ok = $this->GotoPreset($preset);
+            $this->Log($name, sprintf($this->Translate('Move to preset %s'), $this->PresetLabel($preset)) . ($ok ? '' : ' – ' . $this->Translate('failed')));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Pictures of an event (since 3.1 from the running recording)
+    // ------------------------------------------------------------------
+
+    /** Properties per kind of event: number of pictures, interval, own folder ('' = recording folder). */
+    private const PICTURE_KINDS = [
+        'alarm' => ['SnapshotSeriesCount', 'SnapshotSeriesInterval', ''],
+        'door'  => ['DoorCount', 'DoorInterval', 'DoorFolder'],
+        'bell'  => ['BellCount', 'BellInterval', 'BellFolder']
+    ];
+
+    /** Seconds after which a picture of the recording counts as outdated. */
+    private const FRAME_MAX_AGE = 5;
+
+    /** Runs $change on the list of picture jobs while no other thread can change it. */
+    private function ChangePictureJobs(callable $change): array
+    {
+        $name = 'HIKPTZ.Jobs.' . $this->InstanceID;
+        $locked = IPS_SemaphoreEnter($name, 5000);
+        try {
+            $jobs = $change(json_decode($this->ReadAttributeString('PictureJobs'), true) ?: []);
+            $this->WriteAttributeString('PictureJobs', json_encode((object) $jobs));
+            $this->SetTimerInterval('Pictures', count($jobs) > 0 ? 1000 : 0);
+        } finally {
+            if ($locked) {
+                IPS_SemaphoreLeave($name);
             }
         }
+        return $jobs;
+    }
+
+    /** Requests the pictures of an event. The timer takes them, so that the caller does not wait for the camera. */
+    private function StartPictures(string $kind, string $source, int $preset, string $label = ''): void
+    {
+        [$countProperty, $intervalProperty, $folderProperty] = self::PICTURE_KINDS[$kind];
+        $count = max(0, $this->ReadPropertyInteger($countProperty));
+        $folder = '';
+        $own = $folderProperty === '' ? '' : trim($this->ReadPropertyString($folderProperty));
+        if ($own !== '') {
+            $folder = (string) $this->TargetFolder('', $own);
+        } elseif ($this->ReadPropertyString('RecordTarget') === 'local' && ($kind !== 'alarm' || $this->ReadPropertyBoolean('SaveAlarmSnapshots'))) {
+            $folder = (string) $this->TargetFolder($source, '', 'Pictures');
+        }
+        if ($folder === '') {
+            // Nothing to save, only refresh the snapshot image once
+            $count = 1;
+        }
+        $left = $count === 0 ? -1 : $count;
+        $this->ChangePictureJobs(function (array $jobs) use ($kind, $source, $preset, $intervalProperty, $folder, $left, $label): array {
+            $key = $kind . '|' . $source;
+            if (isset($jobs[$key])) {
+                // A new event during a running series extends the series, but never shortens it
+                $jobs[$key]['left'] = $jobs[$key]['left'] === -1 || $left === -1 ? -1 : max($left, $jobs[$key]['left']);
+                $jobs[$key]['start'] = time();
+                return $jobs;
+            }
+            $jobs[$key] = [
+                'source' => $source, 'label' => $label !== '' ? $label : $source, 'folder' => $folder, 'left' => $left, 'preset' => $preset,
+                'interval' => max(1, $this->ReadPropertyInteger($intervalProperty)), 'next' => time(), 'start' => time(), 'hash' => ''
+            ];
+            return $jobs;
+        });
+        $this->SetTimerInterval('Pictures', 100);
+    }
+
+    /** Timer: takes the pictures that are due. All events share one picture, the camera is never asked twice. */
+    private function TakePictures(): void
+    {
+        $lock = 'HIKPTZ.Pictures.' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($lock, 1)) {
+            // The previous picture is still being taken
+            return;
+        }
+        try {
+            $jobs = json_decode($this->ReadAttributeString('PictureJobs'), true) ?: [];
+            $due = array_filter($jobs, static function (array $job): bool {
+                return $job['next'] <= time();
+            });
+            $data = '';
+            $wait = false;
+            if (count($due) > 0) {
+                // The first picture is taken at once, further ones wait until the recording delivers pictures
+                $first = in_array('', array_column($due, 'hash'), true);
+                $wait = !$first && $this->RecordingStarting();
+                $data = $wait ? '' : $this->CurrentPicture(true);
+                if ($data !== '') {
+                    $this->SetSnapshotMedia($data);
+                }
+            }
+            // A snapshot from the camera is always new, a picture of the recording can be the same as before
+            $hash = $data === '' ? '' : md5($data) . ($this->pictureFromCamera ? '-' . time() : '');
+            foreach (array_keys($due) as $key) {
+                if (!$wait && $data !== '' && $hash !== $jobs[$key]['hash'] && $jobs[$key]['folder'] !== '') {
+                    $this->SavePicture($data, $jobs[$key]['folder'], $jobs[$key]['label'] ?? $jobs[$key]['source']);
+                }
+            }
+            $recording = $this->GetValue('Recording');
+            $jobs = $this->ChangePictureJobs(function (array $jobs) use ($due, $wait, $data, $hash, $recording): array {
+                foreach (array_keys($due) as $key) {
+                    if (!isset($jobs[$key])) {
+                        continue;
+                    }
+                    $job = &$jobs[$key];
+                    $limit = $job['left'] === -1 ? 0 : 60 + 2 * $job['left'] * $job['interval'];
+                    if (($job['left'] === -1 && !$recording) || ($limit > 0 && time() - $job['start'] > $limit)) {
+                        unset($job, $jobs[$key]);
+                        continue;
+                    }
+                    if ($wait || ($data !== '' && $hash === $job['hash'])) {
+                        // No new picture yet, look again in a second
+                        $job['next'] = time() + 1;
+                        unset($job);
+                        continue;
+                    }
+                    // After the first picture the camera may still be moving
+                    $job['next'] = time() + ($job['hash'] === '' && $job['preset'] > 0 ? max(3, $job['interval']) : $job['interval']);
+                    $job['hash'] = $hash !== '' ? $hash : 'failed';
+                    if ($job['left'] > 0 && --$job['left'] === 0) {
+                        unset($job, $jobs[$key]);
+                        continue;
+                    }
+                    unset($job);
+                }
+                return $jobs;
+            });
+            if (count($jobs) === 0 && !$recording) {
+                $this->ClearFrames(0);
+            }
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
+    }
+
+    /** Folder for the pictures of the running recording. They are deleted when the recording is over. */
+    private function FrameFolder(): string
+    {
+        return rtrim(sys_get_temp_dir(), '\\/') . DIRECTORY_SEPARATOR . 'HikvisionPTZ_' . $this->InstanceID;
+    }
+
+    /** Deletes the temporary pictures that are older than $age seconds (0 = all). */
+    private function ClearFrames(int $age): void
+    {
+        foreach (glob($this->FrameFolder() . DIRECTORY_SEPARATOR . '*.jpg') ?: [] as $file) {
+            if ($age === 0 || (int) @filemtime($file) < time() - $age) {
+                @unlink($file);
+            }
+        }
+    }
+
+    private function UsesFrames(): bool
+    {
+        return $this->ReadPropertyString('RecordTarget') === 'local' && $this->ReadPropertyInteger('PictureSource') !== 2 && $this->GetValue('Recording');
+    }
+
+    /** True in the first seconds of a recording, as long as ffmpeg has not delivered a picture yet. */
+    private function RecordingStarting(): bool
+    {
+        return $this->UsesFrames() && time() - $this->ReadAttributeInteger('SegmentStart') < 6 && $this->NewestFrame() === '';
+    }
+
+    /** Latest picture of the running recording, '' = none. */
+    private function NewestFrame(): string
+    {
+        if (!$this->UsesFrames()) {
+            return '';
+        }
+        clearstatcache();
+        $files = [];
+        foreach (glob($this->FrameFolder() . DIRECTORY_SEPARATOR . 'f_*.jpg') ?: [] as $file) {
+            $time = (int) @filemtime($file);
+            if ($time >= time() - self::FRAME_MAX_AGE) {
+                $files[$file] = sprintf('%011d', $time) . basename($file);
+            }
+        }
+        arsort($files, SORT_STRING);
+        foreach (array_keys($files) as $file) {
+            $data = (string) @file_get_contents($file);
+            // Skip the file that ffmpeg is just writing: a complete JPG ends with FF D9
+            if (strlen($data) > 100 && strncmp($data, "\xFF\xD8", 2) === 0 && substr($data, -2) === "\xFF\xD9") {
+                return $data;
+            }
+        }
+        return '';
+    }
+
+    /** True if the last CurrentPicture() call has just asked the camera. */
+    private $pictureFromCamera = false;
+
+    /** Current picture: from the running recording, otherwise a snapshot of the camera. '' = none. */
+    private function CurrentPicture(bool $quiet): string
+    {
+        $this->pictureFromCamera = false;
+        $data = $this->NewestFrame();
+        if ($data !== '') {
+            return $data;
+        }
+        // Several callers at the same moment share one snapshot
+        $lock = 'HIKPTZ.Camera.' . $this->InstanceID;
+        $locked = IPS_SemaphoreEnter($lock, 10000);
+        try {
+            $busy = $this->GetValue('Recording') || $this->ReadAttributeString('PictureJobs') !== '{}';
+            $cache = $this->FrameFolder() . DIRECTORY_SEPARATOR . 'last.jpg';
+            clearstatcache();
+            if ($busy && is_file($cache) && filemtime($cache) >= time() - 1) {
+                return (string) @file_get_contents($cache);
+            }
+            $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()), $quiet);
+            if ($data === false || strlen($data) < 100) {
+                return '';
+            }
+            $this->pictureFromCamera = true;
+            if ($busy && $this->PrepareFrameFolder()) {
+                @file_put_contents($cache, $data);
+            }
+            return $data;
+        } finally {
+            if ($locked) {
+                IPS_SemaphoreLeave($lock);
+            }
+        }
+    }
+
+    private function PrepareFrameFolder(): bool
+    {
+        $folder = $this->FrameFolder();
+        return (is_dir($folder) || @mkdir($folder, 0700, true)) && is_writable($folder);
     }
 
     // ------------------------------------------------------------------
@@ -1055,6 +1270,7 @@ class HikvisionPTZ extends IPSModule
             if (!$this->ReadPropertyBoolean('Arm' . $ident)) {
                 continue;
             }
+            // 3.8 (from 3.4): detections without a drawn area are skipped without a PHP warning
             $noArea = false;
             if (!$this->SwitchDetection($ident, $Armed, true, $noArea)) {
                 if ($noArea) {
@@ -1074,7 +1290,8 @@ class HikvisionPTZ extends IPSModule
         }
         $this->SetValue('Armed', $Armed);
         $this->Log($this->Translate('System'), $Armed ? $this->Translate('Armed') : $this->Translate('Disarmed'));
-        if (!$Armed && $this->GetValue('Recording')) {
+        // Recording on this PC: ffmpeg finishes the current file by itself
+        if (!$Armed && $this->GetValue('Recording') && $this->ReadPropertyString('RecordTarget') !== 'local') {
             $this->StopRecording();
         }
         if (count($failed) > 0) {
@@ -1088,13 +1305,55 @@ class HikvisionPTZ extends IPSModule
     // Recording & storage
     // ------------------------------------------------------------------
 
+    /** Starts a recording or extends the running one; there is never a second one at the same time. */
+    private function RecordOrExtend(string $source, bool $log, string $label = ''): void
+    {
+        $lock = 'HIKPTZ.Record.' . $this->InstanceID;
+        $locked = IPS_SemaphoreEnter($lock, 15000);
+        try {
+            $this->WriteAttributeString('RecordSource', $source);
+            $this->WriteAttributeString('RecordLabel', $label !== '' ? $label : $source);
+            $this->WriteAttributeInteger('LastAlarm', time());
+            if (!$this->RecordingRunning()) {
+                $this->StartRecording();
+                return;
+            }
+            if ($log) {
+                $this->Log($label !== '' ? $label : $source, $this->Translate('Recording already running, will be extended'));
+            }
+            if ($this->ReadPropertyString('RecordTarget') !== 'local') {
+                $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
+            } elseif (time() >= $this->SegmentEnd() - self::SEGMENT_OVERLAP && time() > $this->ReadAttributeInteger('SegmentStart')) {
+                // The timer has already decided that this file is the last one: continue right now
+                $this->StartLocalRecording();
+            }
+        } finally {
+            if ($locked) {
+                IPS_SemaphoreLeave($lock);
+            }
+        }
+    }
+
+    /** The next file starts this many seconds before the current one ends, so that nothing is missing in between. */
+    private const SEGMENT_OVERLAP = 3;
+
+    private function SegmentEnd(): int
+    {
+        return $this->ReadAttributeInteger('SegmentStart') + max(5, $this->ReadPropertyInteger('RecordDuration'));
+    }
+
     public function StartRecording(): bool
     {
         if ($this->ReadPropertyString('RecordTarget') === 'local') {
+            if ($this->RecordingRunning()) {
+                // Never two recordings at the same time: continue the running one
+                $this->WriteAttributeInteger('LastAlarm', time());
+                return true;
+            }
             return $this->StartLocalRecording();
         }
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/start/tracks/%d01', $this->Channel()), '') !== false;
-        $this->Log($this->ReadAttributeString('RecordLabel'), $ok ? $this->Translate('Recording on camera storage started') : $this->Translate('Recording on camera storage failed'));
+        $this->Log($this->RecordLabel(), $ok ? $this->Translate('Recording on camera storage started') : $this->Translate('Recording on camera storage failed'));
         if ($ok) {
             $this->WriteAttributeInteger('SegmentStart', time());
             $this->SetValue('Recording', true);
@@ -1107,22 +1366,35 @@ class HikvisionPTZ extends IPSModule
     {
         $this->SetTimerInterval('RecordStop', 0);
         if ($this->ReadPropertyString('RecordTarget') === 'local') {
-            // ffmpeg ends by itself at the end of the segment; continue if alarms came in during the segment
-            $alarmDuringSegment = $this->ReadAttributeInteger('LastAlarm') > $this->ReadAttributeInteger('SegmentStart');
-            if ($this->GetValue('Recording') && $alarmDuringSegment) {
-                return $this->StartLocalRecording();
-            }
+            // ffmpeg ends by itself at the end of the segment
             if ($this->GetValue('Recording')) {
+                $end = $this->SegmentEnd();
+                if (time() < $end - self::SEGMENT_OVERLAP - 1) {
+                    // Switched off by hand: the current file is finished, but no further one follows
+                    $this->WriteAttributeInteger('LastAlarm', 0);
+                    $this->SetTimerInterval('RecordStop', ($end - self::SEGMENT_OVERLAP - time()) * 1000);
+                    return true;
+                }
+                if ($this->ReadAttributeInteger('LastAlarm') > $this->ReadAttributeInteger('SegmentStart')) {
+                    // Alarms came in during the segment
+                    return $this->StartLocalRecording();
+                }
+                if (time() < $end + 2) {
+                    $this->SetTimerInterval('RecordStop', ($end + 2 - time()) * 1000);
+                    return true;
+                }
                 $last = $this->ReadAttributeString('LastSegmentFile');
+                clearstatcache();
                 $exists = $last !== '' && is_file($last) && filesize($last) > 0;
-                $this->Log($this->ReadAttributeString('SegmentLabel'), $exists ? $this->Translate('Recording finished') : $this->Translate('Recording failed, file is missing (check ffmpeg)'), $this->RelativePath($last));
+                $this->Log($this->ReadAttributeString('SegmentLabel') !== '' ? $this->ReadAttributeString('SegmentLabel') : $this->ReadAttributeString('SegmentSource'), $exists ? $this->Translate('Recording finished') : $this->Translate('Recording failed, file is missing (check ffmpeg)'), $this->RelativePath($last));
             }
             $this->SetValue('Recording', false);
+            $this->ClearFrames(0);
             return true;
         }
         $ok = $this->Put(sprintf('/ISAPI/ContentMgmt/record/control/manual/stop/tracks/%d01', $this->Channel()), '', true) !== false;
         if ($this->GetValue('Recording')) {
-            $this->Log($this->ReadAttributeString('RecordLabel'), $this->Translate('Recording finished'));
+            $this->Log($this->RecordLabel(), $this->Translate('Recording finished'));
         }
         $this->SetValue('Recording', false);
         return $ok;
@@ -1152,29 +1424,11 @@ class HikvisionPTZ extends IPSModule
         return true;
     }
 
-    /**
-     * Starts a recording for the current RecordSource or extends the running one.
-     * If the running video belongs to another trigger (e.g. "Schlafen" and then the front door opens),
-     * a new video is started at once in the folder of the new trigger; the old one ends by itself.
-     */
-    private function AlarmRecording(): void
+    /** Name for the "trigger" column: e.g. "Kamera: Einbruchserkennung" (falls back to the folder name). */
+    private function RecordLabel(): string
     {
-        $source = $this->ReadAttributeString('RecordSource');
-        if (!$this->RecordingRunning()) {
-            $this->StartRecording();
-            return;
-        }
-        if ($this->ReadPropertyString('RecordTarget') === 'local') {
-            if ($this->ReadAttributeString('SegmentSource') !== $source) {
-                $this->SetValue('Recording', false);
-                $this->StartLocalRecording();
-            } else {
-                $this->Log($this->ReadAttributeString('RecordLabel'), $this->Translate('Recording already running, will be extended'));
-            }
-            return;
-        }
-        $this->Log($this->ReadAttributeString('RecordLabel'), $this->Translate('Recording already running, will be extended'));
-        $this->SetTimerInterval('RecordStop', max(5, $this->ReadPropertyInteger('RecordDuration')) * 1000);
+        $label = $this->ReadAttributeString('RecordLabel');
+        return $label !== '' ? $label : $this->ReadAttributeString('RecordSource');
     }
 
     private function AlarmRecordingAllowed(): bool
@@ -1184,9 +1438,12 @@ class HikvisionPTZ extends IPSModule
     }
 
     /** Folder for today's files: base folder plus a day folder in the configured date format (created if needed). */
-    private function TargetFolder(string $kind = ''): ?string
+    private function TargetFolder(string $source, string $ownFolder = '', string $kind = ''): ?string
     {
-        $base = rtrim($this->ReadPropertyString('LocalRecordPath'), '\\/');
+        $base = rtrim($ownFolder !== '' ? $ownFolder : $this->ReadPropertyString('LocalRecordPath'), '\\/');
+        if ($ownFolder !== '' && !is_dir($base)) {
+            @mkdir($base, 0750, true);
+        }
         if ($base === '' || !is_dir($base) || !is_writable($base)) {
             $this->LogMessage(sprintf($this->Translate('Recording folder not found or not writable: %s'), $base), KL_ERROR);
             return null;
@@ -1198,12 +1455,13 @@ class HikvisionPTZ extends IPSModule
             $sub = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, preg_replace('/[:*?"<>|]/', '-', date($format)));
             $folder .= DIRECTORY_SEPARATOR . trim($sub, '\\/');
         }
-        $source = trim(preg_replace('/[\\\\\/:*?"<>|]/', '-', $this->ReadAttributeString('RecordSource')));
-        if ($this->ReadPropertyBoolean('SourceFolders') && $source !== '') {
+        $source = trim(preg_replace('/[\\\\\/:*?"<>|]/', '-', $source));
+        if ($ownFolder === '' && $this->ReadPropertyBoolean('SourceFolders') && $source !== '') {
             $folder .= DIRECTORY_SEPARATOR . $source;
         }
-        // separate sub folders for videos and pictures
-        if ($kind !== '' && $this->ReadPropertyBoolean('MediaFolders')) {
+        // 3.8 (from 3.3): videos and pictures in separate sub folders of the recording folder
+        // (the own folders for front door and doorbell keep their structure <folder>\<day>\)
+        if ($ownFolder === '' && $kind !== '' && $this->ReadPropertyBoolean('MediaFolders')) {
             $folder .= DIRECTORY_SEPARATOR . $this->Translate($kind);
         }
         if (!is_dir($folder) && !@mkdir($folder, 0750, true)) {
@@ -1216,7 +1474,7 @@ class HikvisionPTZ extends IPSModule
     /** Records the RTSP stream with ffmpeg into the local folder (one MP4 file per segment). */
     private function StartLocalRecording(): bool
     {
-        $folder = $this->TargetFolder('Videos');
+        $folder = $this->TargetFolder($this->ReadAttributeString('RecordSource'), '', 'Videos');
         if ($folder === null) {
             return false;
         }
@@ -1226,7 +1484,14 @@ class HikvisionPTZ extends IPSModule
         $url = sprintf('rtsp://%s:%s@%s:%d/Streaming/Channels/%d%02d',
             rawurlencode($streamUser), rawurlencode($streamPassword),
             $this->ReadPropertyString('Host'), $this->ReadPropertyInteger('RTSPPort'), $this->Channel(), $this->ReadPropertyInteger('LocalRecordStream'));
-        $args = sprintf('-hide_banner -loglevel error -rtsp_transport tcp -i "%s" -t %d -an -c:v copy -movflags +faststart -y "%s"', $url, $duration, $file);
+        // Second output: one picture per second from the same stream, so the camera only has to deliver the video
+        $source = $this->ReadPropertyInteger('PictureSource');
+        $pictures = '';
+        if ($source !== 2 && $this->PrepareFrameFolder()) {
+            $this->ClearFrames(60);
+            $pictures = sprintf(' -map 0:v:0 -t %d -an -vf fps=1 -q:v 2 "%s"', $duration, $this->FrameFolder() . DIRECTORY_SEPARATOR . 'f_' . time() . '_%05d.jpg');
+        }
+        $args = sprintf('-hide_banner -loglevel error%s -rtsp_transport tcp -y -i "%s" -map 0:v:0 -t %d -an -c:v copy -movflags +faststart "%s"', $source === 1 ? ' -skip_frame nokey' : '', $url, $duration, $file) . $pictures;
         $ffmpeg = $this->ReadPropertyString('FFmpegPath');
         $this->SendDebug('Recording', $ffmpeg . ' ' . str_replace(rawurlencode($streamPassword), '***', $args), 0);
         if (function_exists('IPS_Execute')) {
@@ -1238,10 +1503,10 @@ class HikvisionPTZ extends IPSModule
         $this->WriteAttributeInteger('SegmentStart', time());
         $this->WriteAttributeString('LastSegmentFile', $file);
         $this->WriteAttributeString('SegmentSource', $this->ReadAttributeString('RecordSource'));
-        $this->WriteAttributeString('SegmentLabel', $this->ReadAttributeString('RecordLabel'));
+        $this->WriteAttributeString('SegmentLabel', $this->RecordLabel());
         $this->SetValue('Recording', true);
-        $this->SetTimerInterval('RecordStop', ($duration + 2) * 1000);
-        $this->Log($this->ReadAttributeString('RecordLabel'), $continued ? $this->Translate('Recording continued') : $this->Translate('Recording started'), $this->RelativePath($file));
+        $this->SetTimerInterval('RecordStop', ($duration - self::SEGMENT_OVERLAP) * 1000);
+        $this->Log($this->RecordLabel(), $continued ? $this->Translate('Recording continued') : $this->Translate('Recording started'), $this->RelativePath($file));
         return true;
     }
 
@@ -1335,7 +1600,7 @@ class HikvisionPTZ extends IPSModule
             $head .= '<th style="' . $th . '">' . htmlspecialchars($this->Translate($caption)) . '</th>';
         }
         $head .= '</tr>';
-        // Header in its own table above the scroll area, so the rows never run through it (works with every theme)
+        // 3.8 (from 3.6): header in its own table above the scroll area, so the rows never run through it
         $cols = '<colgroup><col style="width:17%"><col style="width:25%"><col style="width:30%"><col style="width:28%"></colgroup>';
         $table = 'border-collapse:collapse;width:100%;table-layout:fixed;';
         $this->SetValue('EventLog', '<div style="height:100%;display:flex;flex-direction:column;font-size:13px;">'
@@ -1355,29 +1620,34 @@ class HikvisionPTZ extends IPSModule
             : sprintf($this->Translate('ffmpeg not found at "%s". Please install ffmpeg and enter the full path to ffmpeg.exe.'), $ffmpeg);
     }
 
-    /** Saves the current snapshot as JPG into the recording folder. */
-    private function SaveSnapshotFile(): void
+    /** Saves a picture as JPG into the folder of the event. */
+    private function SavePicture(string $data, string $folder, string $source): void
     {
-        $folder = $this->TargetFolder('Pictures');
-        if ($folder === null) {
-            return;
+        $base = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s', $this->InstanceID, date('Y-m-d_H-i-s'));
+        $file = $base . '.jpg';
+        for ($i = 2; is_file($file); $i++) {
+            $file = $base . '_' . $i . '.jpg';
         }
-        $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()), true);
-        if ($data !== false && strlen($data) > 100) {
-            $file = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s.jpg', $this->InstanceID, date('Y-m-d_H-i-s'));
-            for ($i = 2; is_file($file); $i++) {
-                $file = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s_%d.jpg', $this->InstanceID, date('Y-m-d_H-i-s'), $i);
-            }
-            if (file_put_contents($file, $data) !== false) {
-                $this->Log($this->ReadAttributeString('RecordLabel'), $this->Translate('Picture saved'), $this->RelativePath($file));
-            }
+        if (@file_put_contents($file, $data) !== false) {
+            $this->Log($source, $this->Translate('Picture saved'), $this->RelativePath($file));
+        } else {
+            $this->LogMessage(sprintf($this->Translate('Recording folder not found or not writable: %s'), $folder), KL_ERROR);
         }
     }
 
     /** Deletes recordings and snapshots of this instance older than the configured number of days. */
     public function CleanupRecordings(): int
     {
-        $folder = rtrim($this->ReadPropertyString('LocalRecordPath'), '\\/');
+        $deleted = 0;
+        foreach (['LocalRecordPath', 'DoorFolder', 'BellFolder'] as $property) {
+            $deleted += $this->CleanupFolder(rtrim(trim($this->ReadPropertyString($property)), '\\/'), $property !== 'LocalRecordPath');
+        }
+        return $deleted;
+    }
+
+    /** $legacy: the folder may still contain pictures of the former camera module of the alarm system (Haustuer_…, Klingel_…). */
+    private function CleanupFolder(string $folder, bool $legacy): int
+    {
         $days = $this->ReadPropertyInteger('KeepDays');
         if ($folder === '' || $days <= 0 || !is_dir($folder)) {
             return 0;
@@ -1394,7 +1664,8 @@ class HikvisionPTZ extends IPSModule
                 continue;
             }
             $name = $item->getFilename();
-            $own = (strpos($name, $prefix) === 0 && preg_match('/\.(mp4|jpg)$/i', $name)) || $name === 'Protokoll_' . $this->InstanceID . '.txt';
+            $own = (strpos($name, $prefix) === 0 && preg_match('/\.(mp4|jpg)$/i', $name)) || $name === 'Protokoll_' . $this->InstanceID . '.txt'
+                || ($legacy && preg_match('/^(Haustuer|Klingel)_\d\d-\d\d-\d\d_\d+(-\d+)?\.(jpg|png)$/', $name));
             if ($own && $item->getMTime() < $limit && @unlink($item->getPathname())) {
                 $deleted++;
             }
@@ -1414,7 +1685,7 @@ class HikvisionPTZ extends IPSModule
         return $deleted;
     }
 
-    /** Timer (every 10 minutes): storage status and the real state of the detection switches in the camera. */
+    /** Timer (every 10 minutes): storage status and the real state of the detection switches in the camera (3.8, from 3.5). */
     public function PeriodicCheck(): void
     {
         $this->ReadStorage();
@@ -1927,11 +2198,17 @@ class HikvisionPTZ extends IPSModule
 
     public function UpdateSnapshot(): bool
     {
-        $mediaID = @IPS_GetObjectIDByIdent('SnapshotMedia', $this->InstanceID);
-        $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()));
-        if ($data === false || strlen($data) < 100) {
+        // Since 3.1 from the running recording, if there is one
+        $data = $this->CurrentPicture(false);
+        return $data !== '' && $this->SetSnapshotMedia($data);
+    }
+
+    private function SetSnapshotMedia(string $data): bool
+    {
+        if (!$this->ReadPropertyBoolean('CreateSnapshot')) {
             return false;
         }
+        $mediaID = @IPS_GetObjectIDByIdent('SnapshotMedia', $this->InstanceID);
         if ($mediaID === false) {
             $this->MaintainMedia();
             $mediaID = @IPS_GetObjectIDByIdent('SnapshotMedia', $this->InstanceID);
@@ -2071,8 +2348,9 @@ class HikvisionPTZ extends IPSModule
             echo 'Forbidden';
             return;
         }
-        $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()), true);
-        if ($data === false) {
+        // During a recording the live view shows its pictures and does not ask the camera
+        $data = $this->CurrentPicture(true);
+        if ($data === '') {
             http_response_code(503);
             echo 'Camera not reachable';
             return;
@@ -2159,7 +2437,7 @@ HTML;
         }
         $ident = self::EVENT_MAP[$key];
 
-        // Detection switched off in IP-Symcon: ignore its events (no log, no recording),
+        // 3.8 (from 3.5): detection switched off in IP-Symcon: ignore its events (no log, no recording),
         // even if the camera still sends them (e.g. switched on again in the web interface)
         $switch = self::EVENT_SWITCHES[$ident] ?? '';
         if ($active && $switch !== '' && $this->ReadPropertyBoolean('EnableDetectionSwitches')
@@ -2167,28 +2445,26 @@ HTML;
             $this->SendDebug('Event', $type . ' ignored, detection is switched off', 0);
             return;
         }
+
+        $cameraLabel = $this->ReadPropertyString('CameraFolder') . ': ' . $this->Translate(self::EVENT_LOG_NAMES[$ident] ?? $ident);
         $wasActive = (bool) $this->GetValue($ident);
         $this->SetValue($ident, $active);
-        $cameraLabel = $this->ReadPropertyString('CameraFolder') . ': ' . $this->Translate(self::EVENT_LOG_NAMES[$ident] ?? $ident);
         if ($active && !$wasActive) {
             $this->Log($cameraLabel, sprintf($this->Translate('%s detected'), $this->Translate(self::EVENT_NAMES[$ident] ?? $ident)));
         }
 
-        // Picture of the moment of the alarm (only on the rising edge, cameras repeat events every second)
-        if ($active && !$wasActive && $this->ReadPropertyBoolean('SnapshotOnEvent') && $this->ReadPropertyBoolean('CreateSnapshot')) {
-            $this->UpdateSnapshot();
-        }
-
         // Recording on alarm: started by IP-Symcon, stopped after the configured time (extended by further events)
-        if ($active && $this->AlarmRecordingAllowed()) {
-            $this->WriteAttributeInteger('LastAlarm', time());
-            $this->WriteAttributeString('RecordSource', $this->ReadPropertyString('CameraFolder'));
-            $this->WriteAttributeString('RecordLabel', $cameraLabel);
-            if (!$wasActive && $this->ReadPropertyBoolean('SaveAlarmSnapshots') && $this->ReadPropertyString('RecordTarget') === 'local') {
-                $this->SaveSnapshotFile();
-                $this->StartSnapshotSeries();
+        $record = $active && $this->AlarmRecordingAllowed();
+        if ($record) {
+            $this->RecordOrExtend($this->ReadPropertyString('CameraFolder'), !$wasActive, $cameraLabel);
+        }
+        // Pictures only on the rising edge, cameras repeat events every second
+        if ($active && !$wasActive) {
+            if ($record) {
+                $this->StartPictures('alarm', $this->ReadPropertyString('CameraFolder'), 0, $cameraLabel);
+            } elseif ($this->ReadPropertyBoolean('SnapshotOnEvent') && $this->ReadPropertyBoolean('CreateSnapshot')) {
+                $this->UpdateSnapshot();
             }
-            $this->AlarmRecording();
         }
 
         $times = json_decode($this->ReadAttributeString('EventTimes'), true) ?: [];
