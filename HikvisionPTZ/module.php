@@ -206,6 +206,8 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyBoolean('CheckEventSource', true);
         $this->RegisterPropertyBoolean('UseEventKey', false);
         $this->RegisterAttributeString('EventKey', '');
+        // 3.9: random name of the folder for the pictures of the running recording
+        $this->RegisterAttributeString('FrameDir', '');
 
         $this->RegisterAttributeString('Presets', '[]');
         $this->RegisterAttributeString('EventTimes', '{}');
@@ -301,6 +303,7 @@ class HikvisionPTZ extends IPSModule
         if (@$this->GetIDForIdent('Recording')) {
             $this->RecordingRunning();
         }
+        $this->RemoveOldFrameFolder();
         // Series that were interrupted by a restart are not continued
         $this->WriteAttributeString('PictureJobs', '{}');
         $this->SetTimerInterval('Pictures', 0);
@@ -1162,15 +1165,67 @@ class HikvisionPTZ extends IPSModule
         }
     }
 
-    /** Folder for the pictures of the running recording. They are deleted when the recording is over. */
+    /**
+     * Folder for the pictures of the running recording. They are deleted when the recording is over.
+     * Since 3.9 inside the IP-Symcon folder with a random name (no longer in the shared temp folder),
+     * so that no other user of the PC can prepare it beforehand.
+     */
     private function FrameFolder(): string
     {
-        return rtrim(sys_get_temp_dir(), '\\/') . DIRECTORY_SEPARATOR . 'HikvisionPTZ_' . $this->InstanceID;
+        $name = $this->ReadAttributeString('FrameDir');
+        if (!preg_match('/^[0-9a-f]{32}$/', $name)) {
+            $name = bin2hex(random_bytes(16));
+            $this->WriteAttributeString('FrameDir', $name);
+        }
+        return $this->FrameBase() . DIRECTORY_SEPARATOR . 'frames_' . $this->InstanceID . '_' . $name;
+    }
+
+    private function FrameBase(): string
+    {
+        $base = function_exists('IPS_GetKernelDir') ? IPS_GetKernelDir() : sys_get_temp_dir();
+        return rtrim($base, '\\/') . DIRECTORY_SEPARATOR . 'HikvisionPTZ';
+    }
+
+    /** The folder may only be used if it is a real folder (no link) that belongs to IP-Symcon alone. */
+    private function FrameFolderSafe(): bool
+    {
+        $folder = $this->FrameFolder();
+        $base = $this->FrameBase();
+        clearstatcache();
+        if (!is_dir($folder) || is_link($folder) || is_link($base)) {
+            return false;
+        }
+        if (function_exists('posix_geteuid')) {
+            foreach ([$base, $folder] as $dir) {
+                if (@fileowner($dir) !== posix_geteuid()) {
+                    return false;
+                }
+                if ((@fileperms($dir) & 0077) !== 0 && !@chmod($dir, 0700)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Removes the folder of versions before 3.9 in the shared temp folder. */
+    private function RemoveOldFrameFolder(): void
+    {
+        $old = rtrim(sys_get_temp_dir(), '\\/') . DIRECTORY_SEPARATOR . 'HikvisionPTZ_' . $this->InstanceID;
+        if (is_dir($old) && !is_link($old)) {
+            foreach (glob($old . DIRECTORY_SEPARATOR . '*.jpg') ?: [] as $file) {
+                @unlink($file);
+            }
+            @rmdir($old);
+        }
     }
 
     /** Deletes the temporary pictures that are older than $age seconds (0 = all). */
     private function ClearFrames(int $age): void
     {
+        if (!$this->FrameFolderSafe()) {
+            return;
+        }
         foreach (glob($this->FrameFolder() . DIRECTORY_SEPARATOR . '*.jpg') ?: [] as $file) {
             if ($age === 0 || (int) @filemtime($file) < time() - $age) {
                 @unlink($file);
@@ -1192,7 +1247,7 @@ class HikvisionPTZ extends IPSModule
     /** Latest picture of the running recording, '' = none. */
     private function NewestFrame(): string
     {
-        if (!$this->UsesFrames()) {
+        if (!$this->UsesFrames() || !$this->FrameFolderSafe()) {
             return '';
         }
         clearstatcache();
@@ -1232,7 +1287,7 @@ class HikvisionPTZ extends IPSModule
             $busy = $this->GetValue('Recording') || $this->ReadAttributeString('PictureJobs') !== '{}';
             $cache = $this->FrameFolder() . DIRECTORY_SEPARATOR . 'last.jpg';
             clearstatcache();
-            if ($busy && is_file($cache) && filemtime($cache) >= time() - 1) {
+            if ($busy && $this->FrameFolderSafe() && is_file($cache) && filemtime($cache) >= time() - 1) {
                 return (string) @file_get_contents($cache);
             }
             $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()), $quiet);
@@ -1254,7 +1309,18 @@ class HikvisionPTZ extends IPSModule
     private function PrepareFrameFolder(): bool
     {
         $folder = $this->FrameFolder();
-        return (is_dir($folder) || @mkdir($folder, 0700, true)) && is_writable($folder);
+        $base = $this->FrameBase();
+        if (!is_dir($base) && !@mkdir($base, 0700, true)) {
+            return false;
+        }
+        if (!is_dir($folder) && !@mkdir($folder, 0700)) {
+            return false;
+        }
+        if (!$this->FrameFolderSafe() || !is_writable($folder)) {
+            $this->LogMessage(sprintf($this->Translate('The folder for the pictures of the recording is not safe and is not used: %s'), $folder), KL_WARNING);
+            return false;
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------
@@ -1493,7 +1559,7 @@ class HikvisionPTZ extends IPSModule
         }
         $args = sprintf('-hide_banner -loglevel error%s -rtsp_transport tcp -y -i "%s" -map 0:v:0 -t %d -an -c:v copy -movflags +faststart "%s"', $source === 1 ? ' -skip_frame nokey' : '', $url, $duration, $file) . $pictures;
         $ffmpeg = $this->ReadPropertyString('FFmpegPath');
-        $this->SendDebug('Recording', $ffmpeg . ' ' . str_replace(rawurlencode($streamPassword), '***', $args), 0);
+        $this->SendDebug('Recording', $this->Mask($ffmpeg . ' ' . str_replace(rawurlencode($streamPassword), '***', $args)), 0);
         if (function_exists('IPS_Execute')) {
             IPS_Execute($ffmpeg, $args, false, false);
         } else {
@@ -1961,9 +2027,9 @@ class HikvisionPTZ extends IPSModule
             }
             $body = $this->Get($path, true);
             $out[] = '### ' . $path . "\n" . ($body === false ? $this->Translate('not supported') : $body);
-            $this->SendDebug('Raw', $path . ' ' . ($body === false ? '-' : $body), 0);
+            $this->SendDebug('Raw', $this->Mask($path . ' ' . ($body === false ? '-' : $body)), 0);
         }
-        echo substr(implode("\n\n", $out), 0, 20000);
+        echo $this->Mask(substr(implode("\n\n", $out), 0, 20000));
     }
 
     /** Diagnostics: shows the raw image configuration of the camera (to find unsupported or differently named settings). */
@@ -1985,9 +2051,9 @@ class HikvisionPTZ extends IPSModule
                 $body = $doc->saveXML($doc->documentElement);
             }
             $out[] = '### ' . $path . "\n" . $body;
-            $this->SendDebug('ImageXML', $path . ' ' . $body, 0);
+            $this->SendDebug('ImageXML', $this->Mask($path . ' ' . $body), 0);
         }
-        echo substr(implode("\n\n", $out), 0, 20000);
+        echo $this->Mask(substr(implode("\n\n", $out), 0, 20000));
     }
 
     /** Sets an image setting by its variable ident (e.g. 'Brightness', 'DayNight', 'BLC'). */
@@ -2300,7 +2366,8 @@ class HikvisionPTZ extends IPSModule
         if ($this->ReadPropertyBoolean('CheckEventSource')) {
             $remote = $_SERVER['REMOTE_ADDR'] ?? '';
             $camera = gethostbyname($this->ReadPropertyString('Host'));
-            if ($remote !== '' && $remote !== $camera) {
+            // 3.9: a request without sender address is rejected as well
+            if ($remote === '' || $remote !== $camera) {
                 $this->SendDebug('WebHook', 'Rejected request from ' . $remote, 0);
                 http_response_code(403);
                 echo 'Forbidden';
@@ -2327,7 +2394,7 @@ class HikvisionPTZ extends IPSModule
         }
 
         foreach ($payloads as $payload) {
-            $this->SendDebug('WebHook', substr($payload, 0, 2000), 0);
+            $this->SendDebug('WebHook', $this->Mask(substr($payload, 0, 2000)), 0);
             $type = $this->ExtractField($payload, 'eventType');
             if ($type === null) {
                 continue;
@@ -3075,6 +3142,26 @@ HTML;
         echo $this->Translate('Saved certificate deleted.');
     }
 
+    /** 3.9: hides passwords and keys in debug output and support texts. */
+    private function Mask(string $text): string
+    {
+        $text = preg_replace('/<(password|passWord|pwd|secretKey|key)>[^<]*<\/\1>/i', '<$1>***</$1>', $text);
+        $text = preg_replace('/([?&](?:key|token)=)[0-9a-fA-F]+/', '$1***', $text);
+        foreach (['Password', 'StreamPassword', 'NASPassword'] as $property) {
+            $secret = $this->ReadPropertyString($property);
+            if (strlen($secret) >= 4) {
+                $text = str_replace([$secret, rawurlencode($secret), htmlspecialchars($secret, ENT_XML1)], '***', $text);
+            }
+        }
+        foreach (['EventKey', 'LiveToken'] as $attribute) {
+            $secret = $this->ReadAttributeString($attribute);
+            if ($secret !== '') {
+                $text = str_replace($secret, '***', $text);
+            }
+        }
+        return $text;
+    }
+
     /** Performs an ISAPI request. Returns the response body or false. */
     private function Request(string $method, string $path, ?string $body = null, bool $quiet = false)
     {
@@ -3107,7 +3194,7 @@ HTML;
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
 
-        $this->SendDebug('Request', $method . ' ' . $path . ($body ? ' ' . $body : ''), 0);
+        $this->SendDebug('Request', $this->Mask($method . ' ' . $path . ($body ? ' ' . $body : '')), 0);
         $response = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
@@ -3129,7 +3216,7 @@ HTML;
         }
 
         $isText = strpos(ltrim(substr($response, 0, 10)), '<') === 0 || strpos(ltrim(substr($response, 0, 10)), '{') === 0;
-        $this->SendDebug('Response', 'HTTP ' . $code . ': ' . ($isText ? substr($response, 0, 3000) : sprintf('[%d bytes binary]', strlen($response))), 0);
+        $this->SendDebug('Response', 'HTTP ' . $code . ': ' . ($isText ? $this->Mask(substr($response, 0, 3000)) : sprintf('[%d bytes binary]', strlen($response))), 0);
 
         if ($code === 401) {
             $this->SetConnection(false, 201);

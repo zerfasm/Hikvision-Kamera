@@ -342,7 +342,8 @@
             "Pictures": "Fotos",
             "Videos and pictures in separate sub folders": "Videos und Fotos in getrennten Unterordnern (…\\Tag\\Auslöser\\Videos bzw. Fotos)",
             "Skipped, no area drawn in the camera: %s": "Übersprungen, in der Kamera ist kein Bereich gezeichnet: %s",
-            "Scene change detection": "Szenenwechselerkennung"
+            "Scene change detection": "Szenenwechselerkennung",
+            "The folder for the pictures of the recording is not safe and is not used: %s": "Der Ordner für die Bilder der Aufnahme ist nicht sicher und wird nicht verwendet: %s"
         }
     }
 }

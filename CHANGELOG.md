@@ -3,6 +3,19 @@
 Jede Änderung wird hier festgehalten: Version, Datum, was geändert wurde, warum, und was nach dem Update einzustellen ist.
 Neueste Version oben.
 
+## 3.9 – 28.12.2026
+
+Grundlage: 3.8. Behebt drei kleinere Funde aus der Sicherheitsprüfung von 3.8.
+
+### Geändert
+- **Zwischenbilder in geschütztem Ordner:** Die Bilder aus dem laufenden Video liegen nicht mehr im allgemeinen Temp-Ordner, sondern im IP-Symcon-Ordner unter `HikvisionPTZ\frames_<InstanzID>_<Zufallsname>`. Das Modul nutzt den Ordner nur, wenn er ein echter Ordner ist (keine Verknüpfung) und, unter Linux, IP-Symcon allein gehört (Rechte 0700). Sonst gibt es eine Warnung, und die Bilder kommen wie früher als Schnappschüsse von der Kamera. Der alte Ordner im Temp-Ordner wird beim Update entfernt. *Warum:* Ein anderer Benutzer des PCs hätte den alten Ordner mit festem Namen vorher anlegen und so Bilder mitlesen oder unterschieben können.
+- **Absenderprüfung ohne Lücke:** Ist „Nur Ereignisse von der IP-Adresse der Kamera annehmen“ an, wird eine Anfrage ohne Absenderadresse jetzt ebenfalls abgelehnt. *Warum:* Im Zweifel ablehnen statt annehmen.
+- **Keine Passwörter im Debug:** Passwörter (Kamera, Stream, NAS), Ereignisschlüssel und Live-Schlüssel werden im Debug-Fenster und in den Support-Ausgaben („Rohdaten anzeigen“, „Rohe Bildkonfiguration“) durch `***` ersetzt. *Warum:* Debug-Ausdrucke werden oft zur Fehlersuche weitergegeben.
+
+### Nach dem Update einstellen
+- Nichts. Die Einstellungen bleiben, wie sie sind.
+- Empfohlen, falls noch offen: In der Kamera die Anmeldung auf „digest“ stellen und einen Stream-Benutzer nur mit „Live-Ansicht“ eintragen.
+
 ## 3.8 – 28.12.2026
 
 Grundlage: 3.1 vom 28.12.2026. Übernommen wurden die Änderungen der früheren Zwischenstände 3.2 bis 3.7. Die Nummer 3.8 folgt auf diese Zwischenstände, damit keine Version doppelt vorkommt.
