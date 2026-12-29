@@ -3,6 +3,17 @@
 Jede Änderung wird hier festgehalten: Version, Datum, was geändert wurde, warum, und was nach dem Update einzustellen ist.
 Neueste Version oben.
 
+## 3.12 – 29.12.2026
+
+Grundlage: 3.11.
+
+### Geändert
+- **„Übernehmen“ geht sofort:** Nach „Übernehmen“ (und beim Start von IP-Symcon) liest das Modul Geräteinfo, Presets, Bildeinstellungen, Erkennungen usw. nicht mehr sofort, sondern eine halbe Sekunde später im Hintergrund. Das Einstellungsfenster wartet nicht mehr auf die Kamera. *Warum:* „Übernehmen“ dauerte mehrere Sekunden, weil jede Anfrage an die Kamera abgewartet wurde. Mit einer langsam antwortenden Testkamera dauerte es vorher 8,5 s, jetzt sofort.
+- **Smart IR und Smart Tracking werden nicht jedes Mal gesucht:** Die Suche, die viele mögliche Adressen der Reihe nach probiert, läuft nur noch beim ersten Mal und wenn sich die Kamera (Adresse, Port oder Kanal) ändert. Sonst wird nur der aktuelle Wert gelesen. Die Knöpfe „Smart IR suchen“ und „Smart Tracking suchen“ suchen weiterhin immer neu.
+
+### Nach dem Update einstellen
+- Nichts. Die Werte der Variablen erscheinen wenige Sekunden nach „Übernehmen“.
+
 ## 3.11 – 29.12.2026
 
 Grundlage: 3.10.

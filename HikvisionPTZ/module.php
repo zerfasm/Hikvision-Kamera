@@ -275,6 +275,9 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyString('Triggers', '[]');
         $this->RegisterAttributeString('TriggerVars', '[]');
         $this->RegisterTimer('Pictures', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'PictureTimer\', 0);');
+        // 3.12: reading the camera after "Apply" runs in the background
+        $this->RegisterTimer('InitialRead', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'InitialRead\', 0);');
+        $this->RegisterAttributeString('DiscoveredFor', '');
         $this->RegisterPropertyString('NASAddress', '');
         $this->RegisterPropertyString('NASPath', '');
         $this->RegisterPropertyString('NASType', 'NFS');
@@ -365,20 +368,52 @@ class HikvisionPTZ extends IPSModule
         $this->SetTimerInterval('Update', max(0, $this->ReadPropertyInteger('UpdateInterval')) * 1000);
         $this->SetTimerInterval('Snapshot', $this->ReadPropertyBoolean('CreateSnapshot') ? max(0, $this->ReadPropertyInteger('SnapshotInterval')) * 1000 : 0);
 
-        // Initial read-out
-        if ($this->ReadDeviceInfo()) {
-            $this->ReadPresets();
-            $this->UpdateStatus();
-            $this->ReadParkAction();
-            $this->ReadStorage();
-            if ($this->ReadPropertyBoolean('EnableImageSettings')) {
-                $this->ReadImageSettings();
-                $this->DiscoverSmartIR();
-            }
-            $this->DiscoverTracking();
-            if ($this->ReadPropertyBoolean('EnableDetectionSwitches')) {
-                $this->ReadDetectionSettings();
-            }
+        // 3.12: the first read-out of the camera runs in the background, so that "Apply" returns at once
+        $this->SetTimerInterval('InitialRead', 500);
+    }
+
+    /** Reads device info, presets, settings ... from the camera (after "Apply" and at start, in the background). */
+    private function InitialRead(): void
+    {
+        if (!$this->ReadDeviceInfo()) {
+            return;
+        }
+        $this->ReadPresets();
+        $this->UpdateStatus();
+        $this->ReadParkAction();
+        $this->ReadStorage();
+        // 3.12: smart IR and smart tracking are only searched again when the camera has changed
+        // (the buttons in the Device panel always search again)
+        $camera = $this->ReadPropertyString('Host') . ':' . $this->ReadPropertyInteger('Port') . '/' . $this->Channel();
+        $search = $this->ReadAttributeString('DiscoveredFor') !== $camera;
+        if ($this->ReadPropertyBoolean('EnableImageSettings')) {
+            $this->ReadImageSettings();
+            $search ? $this->DiscoverSmartIR() : $this->RefreshFound('SmartIR');
+        }
+        $search ? $this->DiscoverTracking() : $this->RefreshFound('Tracking');
+        if ($search) {
+            $this->WriteAttributeString('DiscoveredFor', $camera);
+        }
+        if ($this->ReadPropertyBoolean('EnableDetectionSwitches')) {
+            $this->ReadDetectionSettings();
+        }
+    }
+
+    /** Reads only the current value of an already found smart IR / tracking setting (one request instead of a search). */
+    private function RefreshFound(string $ident): void
+    {
+        $info = json_decode($this->ReadAttributeString($ident), true);
+        $this->SetHiddenIfExists($ident, !is_array($info));
+        if (!is_array($info) || !@$this->GetIDForIdent($ident)) {
+            return;
+        }
+        $body = $this->Get($info['path'], true);
+        if ($body === false || ($xp = $this->XPath($body)) === null) {
+            return;
+        }
+        $value = $this->Query($xp, $info['xpath']);
+        if ($value !== null) {
+            $this->SetValue($ident, isset($info['off']) ? $value !== $info['off'] : strtolower($value) === 'true');
         }
     }
 
@@ -491,6 +526,10 @@ class HikvisionPTZ extends IPSModule
                 return;
             case 'PictureTimer':
                 $this->TakePictures();
+                return;
+            case 'InitialRead':
+                $this->SetTimerInterval('InitialRead', 0);
+                $this->InitialRead();
                 return;
             case 'Snapshot':
                 $this->UpdateSnapshot();
