@@ -1751,8 +1751,8 @@ class HikvisionPTZ extends IPSModule
             return;
         }
         $entries = array_slice(json_decode($this->ReadAttributeString('EventLog'), true) ?: [], 0, max(1, $this->ReadPropertyInteger('EventLogEntries')));
-        $td = 'padding:3px 12px 3px 0;vertical-align:top;border-bottom:1px solid rgba(128,128,128,.25);';
-        $th = 'text-align:left;padding:4px 12px 4px 0;border-bottom:2px solid rgba(128,128,128,.6);white-space:nowrap;';
+        $td = 'padding:3px 12px 3px 0;vertical-align:top;border-bottom:1px solid rgba(128,128,128,.25);font:inherit;color:inherit;overflow-wrap:anywhere;';
+        $th = 'font:inherit;font-weight:bold;color:inherit;text-align:left;padding:4px 12px 4px 0;border-bottom:2px solid rgba(128,128,128,.6);white-space:nowrap;';
         $rows = '';
         foreach ($entries as $entry) {
             $rows .= '<tr>'
@@ -1771,9 +1771,12 @@ class HikvisionPTZ extends IPSModule
         }
         $head .= '</tr>';
         // 3.8 (from 3.6): header in its own table above the scroll area, so the rows never run through it
-        $cols = '<colgroup><col style="width:17%"><col style="width:25%"><col style="width:30%"><col style="width:28%"></colgroup>';
-        $table = 'border-collapse:collapse;width:100%;table-layout:fixed;';
-        $this->SetValue('EventLog', '<div style="height:100%;display:flex;flex-direction:column;font-size:13px;">'
+        $cols = '<colgroup><col style="width:150px"><col style="width:24%"><col style="width:30%"><col></colgroup>';
+        // 3.13: font set explicitly on the box and on the tables. Tables do not inherit the font in every view
+        // (quirks mode), so the font changed whenever the box was redrawn. The colour still follows the theme.
+        $font = "font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.35;font-weight:normal;color:inherit;";
+        $table = 'border-collapse:collapse;width:100%;table-layout:fixed;' . $font;
+        $this->SetValue('EventLog', '<div style="height:100%;display:flex;flex-direction:column;' . $font . '">'
             . '<div style="flex:none;overflow-y:hidden;scrollbar-gutter:stable;"><table style="' . $table . '">' . $cols . '<thead>' . $head . '</thead></table></div>'
             . '<div style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;"><table style="' . $table . '">' . $cols . '<tbody>' . $rows . '</tbody></table></div>'
             . '</div>');

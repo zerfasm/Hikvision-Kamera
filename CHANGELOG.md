@@ -3,6 +3,16 @@
 Jede Änderung wird hier festgehalten: Version, Datum, was geändert wurde, warum, und was nach dem Update einzustellen ist.
 Neueste Version oben.
 
+## 3.13 – 29.12.2026
+
+Grundlage: 3.12.
+
+### Geändert
+- **Ereignisprotokoll mit fester Schrift:** Das Protokoll setzt Schriftart, Größe und Zeilenhöhe jetzt selbst, an der Box und an jeder Tabelle. Die Schriftfarbe folgt weiter dem hellen bzw. dunklen Design. Die Zeitspalte hat eine feste Breite, damit Datum und Uhrzeit nicht mehr in die Spalte „Auslöser“ laufen. Lange Wörter brechen in schmalen Kacheln um. *Warum:* Tabellen übernehmen die Schrift der Seite nicht in jeder Ansicht. Bei jedem neuen Eintrag wird die Box neu aufgebaut, und dann sprang die Schrift, bis man die Kamera im Objektbaum neu öffnete.
+
+### Nach dem Update einstellen
+- Nichts.
+
 ## 3.12 – 29.12.2026
 
 Grundlage: 3.11.
