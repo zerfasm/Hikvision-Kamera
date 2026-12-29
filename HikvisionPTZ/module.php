@@ -267,6 +267,8 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterPropertyString('BellFolder', '');
         $this->RegisterPropertyInteger('BellCount', 5);
         $this->RegisterPropertyInteger('BellInterval', 2);
+        // 3.11: seconds the camera needs to reach the preset (pictures in between would be blurred)
+        $this->RegisterPropertyInteger('PresetWait', 2);
         $this->RegisterAttributeString('PictureJobs', '{}');
         $this->RegisterAttributeInteger('SegmentStart', 0);
         $this->RegisterAttributeInteger('LastAlarm', 0);
@@ -1021,15 +1023,21 @@ class HikvisionPTZ extends IPSModule
             $this->SetValue('LastEvent', $name);
             $this->SetValue('LastEventTime', time());
         }
-        // Recording first, it needs a moment to start
+        // 3.11: pictures first, so that the first one shows the moment of the event (e.g. who comes out of the door).
+        // The camera moves to the preset only after this first picture.
+        $moveLater = $this->StartPictures($kind, $source, $preset, $name);
         if ($record && $this->ReadPropertyBoolean('RecordOnAlarm')) {
             $this->RecordOrExtend($source, true, $name);
         }
-        $this->StartPictures($kind, $source, $preset, $name);
-        if ($preset > 0) {
-            $ok = $this->GotoPreset($preset);
-            $this->Log($name, sprintf($this->Translate('Move to preset %s'), $this->PresetLabel($preset)) . ($ok ? '' : ' – ' . $this->Translate('failed')));
+        if ($preset > 0 && !$moveLater) {
+            $this->MoveForEvent($name, $preset);
         }
+    }
+
+    private function MoveForEvent(string $name, int $preset): void
+    {
+        $ok = $this->GotoPreset($preset);
+        $this->Log($name, sprintf($this->Translate('Move to preset %s'), $this->PresetLabel($preset)) . ($ok ? '' : ' – ' . $this->Translate('failed')));
     }
 
     // ------------------------------------------------------------------
@@ -1054,7 +1062,7 @@ class HikvisionPTZ extends IPSModule
         try {
             $jobs = $change(json_decode($this->ReadAttributeString('PictureJobs'), true) ?: []);
             $this->WriteAttributeString('PictureJobs', json_encode((object) $jobs));
-            $this->SetTimerInterval('Pictures', count($jobs) > 0 ? 1000 : 0);
+            $this->SetTimerInterval('Pictures', count($jobs) > 0 ? 250 : 0);
         } finally {
             if ($locked) {
                 IPS_SemaphoreLeave($name);
@@ -1064,7 +1072,7 @@ class HikvisionPTZ extends IPSModule
     }
 
     /** Requests the pictures of an event. The timer takes them, so that the caller does not wait for the camera. */
-    private function StartPictures(string $kind, string $source, int $preset, string $label = ''): void
+    private function StartPictures(string $kind, string $source, int $preset, string $label = ''): bool
     {
         [$countProperty, $intervalProperty, $folderProperty] = self::PICTURE_KINDS[$kind];
         $count = max(0, $this->ReadPropertyInteger($countProperty));
@@ -1080,21 +1088,27 @@ class HikvisionPTZ extends IPSModule
             $count = 1;
         }
         $left = $count === 0 ? -1 : $count;
-        $this->ChangePictureJobs(function (array $jobs) use ($kind, $source, $preset, $intervalProperty, $folder, $left, $label): array {
+        $moveLater = false;
+        $this->ChangePictureJobs(function (array $jobs) use ($kind, $source, $preset, $intervalProperty, $folder, $left, $label, &$moveLater): array {
             $key = $kind . '|' . $source;
             if (isset($jobs[$key])) {
                 // A new event during a running series extends the series, but never shortens it
                 $jobs[$key]['left'] = $jobs[$key]['left'] === -1 || $left === -1 ? -1 : max($left, $jobs[$key]['left']);
                 $jobs[$key]['start'] = time();
+                // 3.11: a new event (e.g. the door opens again) gets a picture at once
+                $jobs[$key]['next'] = min((float) $jobs[$key]['next'], microtime(true));
                 return $jobs;
             }
+            $moveLater = $preset > 0;
             $jobs[$key] = [
-                'source' => $source, 'label' => $label !== '' ? $label : $source, 'folder' => $folder, 'left' => $left, 'preset' => $preset,
-                'interval' => max(1, $this->ReadPropertyInteger($intervalProperty)), 'next' => time(), 'start' => time(), 'hash' => ''
+                'kind' => $kind, 'source' => $source, 'label' => $label !== '' ? $label : $source, 'folder' => $folder, 'left' => $left, 'preset' => $preset,
+                'move' => $moveLater ? $preset : 0,
+                'interval' => max(1, $this->ReadPropertyInteger($intervalProperty)), 'next' => microtime(true), 'start' => time(), 'hash' => ''
             ];
             return $jobs;
         });
-        $this->SetTimerInterval('Pictures', 100);
+        $this->SetTimerInterval('Pictures', 50);
+        return $moveLater;
     }
 
     /** Timer: takes the pictures that are due. All events share one picture, the camera is never asked twice. */
@@ -1107,16 +1121,22 @@ class HikvisionPTZ extends IPSModule
         }
         try {
             $jobs = json_decode($this->ReadAttributeString('PictureJobs'), true) ?: [];
-            $due = array_filter($jobs, static function (array $job): bool {
-                return $job['next'] <= time();
+            $now = microtime(true);
+            $due = array_filter($jobs, static function (array $job) use ($now): bool {
+                return (float) $job['next'] <= $now;
             });
             $data = '';
             $wait = false;
             if (count($due) > 0) {
-                // The first picture is taken at once, further ones wait until the recording delivers pictures
+                // The first picture is taken at once, further ones wait until the recording delivers pictures.
+                // 3.11: front door and doorbell never wait for the recording, they take the picture from the camera.
                 $first = in_array('', array_column($due, 'hash'), true);
-                $wait = !$first && $this->RecordingStarting();
-                $data = $wait ? '' : $this->CurrentPicture(true);
+                $urgent = count(array_filter($due, static function (array $job): bool {
+                    return in_array($job['kind'] ?? '', ['door', 'bell'], true);
+                })) > 0;
+                $wait = !$first && !$urgent && $this->RecordingStarting();
+                // 3.11: front door and doorbell take a single picture from the camera, it is sharper than a picture from the video
+                $data = $wait ? '' : $this->CurrentPicture(true, $urgent);
                 if ($data !== '') {
                     $this->SetSnapshotMedia($data);
                 }
@@ -1128,8 +1148,19 @@ class HikvisionPTZ extends IPSModule
                     $this->SavePicture($data, $jobs[$key]['folder'], $jobs[$key]['label'] ?? $jobs[$key]['source']);
                 }
             }
+            // 3.11: move to the preset only now, after the first picture of the event
+            $moves = [];
+            foreach ($due as $key => $job) {
+                if (($job['move'] ?? 0) > 0 && $job['hash'] === '') {
+                    $moves[$key] = [(string) ($job['label'] ?? $job['source']), (int) $job['move']];
+                }
+            }
+            foreach ($moves as [$label, $preset]) {
+                $this->MoveForEvent($label, $preset);
+            }
             $recording = $this->GetValue('Recording');
-            $jobs = $this->ChangePictureJobs(function (array $jobs) use ($due, $wait, $data, $hash, $recording): array {
+            $presetWait = max(0, $this->ReadPropertyInteger('PresetWait'));
+            $jobs = $this->ChangePictureJobs(function (array $jobs) use ($due, $wait, $data, $hash, $recording, $moves, $presetWait): array {
                 foreach (array_keys($due) as $key) {
                     if (!isset($jobs[$key])) {
                         continue;
@@ -1140,14 +1171,17 @@ class HikvisionPTZ extends IPSModule
                         unset($job, $jobs[$key]);
                         continue;
                     }
+                    if (isset($moves[$key])) {
+                        $job['move'] = 0;
+                    }
                     if ($wait || ($data !== '' && $hash === $job['hash'])) {
-                        // No new picture yet, look again in a second
-                        $job['next'] = time() + 1;
+                        // No new picture yet, look again shortly
+                        $job['next'] = microtime(true) + 0.5;
                         unset($job);
                         continue;
                     }
-                    // After the first picture the camera may still be moving
-                    $job['next'] = time() + ($job['hash'] === '' && $job['preset'] > 0 ? max(3, $job['interval']) : $job['interval']);
+                    // After the first picture the camera moves to the preset: the next picture when it has arrived
+                    $job['next'] = microtime(true) + (isset($moves[$key]) ? max($presetWait, 1) : $job['interval']);
                     $job['hash'] = $hash !== '' ? $hash : 'failed';
                     if ($job['left'] > 0 && --$job['left'] === 0) {
                         unset($job, $jobs[$key]);
@@ -1273,10 +1307,10 @@ class HikvisionPTZ extends IPSModule
     private $pictureFromCamera = false;
 
     /** Current picture: from the running recording, otherwise a snapshot of the camera. '' = none. */
-    private function CurrentPicture(bool $quiet): string
+    private function CurrentPicture(bool $quiet, bool $fromCamera = false): string
     {
         $this->pictureFromCamera = false;
-        $data = $this->NewestFrame();
+        $data = $fromCamera ? '' : $this->NewestFrame();
         if ($data !== '') {
             return $data;
         }
@@ -1503,14 +1537,45 @@ class HikvisionPTZ extends IPSModule
             && (!$this->ReadPropertyBoolean('RecordOnlyWhenArmed') || $this->GetValue('Armed'));
     }
 
+    /**
+     * Creates a missing recording folder (3.10). Only if the drive or share exists,
+     * so that a missing USB drive or network drive is reported clearly instead of writing somewhere else.
+     */
+    private function CreateBaseFolder(string $base): bool
+    {
+        $root = '';
+        if (preg_match('/^([A-Za-z]:)[\\\\\/]?/', $base, $m)) {
+            $root = $m[1] . DIRECTORY_SEPARATOR;
+        } elseif (preg_match('/^([\\\\\/]{2}[^\\\\\/]+[\\\\\/][^\\\\\/]+)/', $base, $m)) {
+            $root = $m[1];
+        } elseif (strpos($base, '/') === 0) {
+            $root = '/';
+        }
+        if ($root === '' || !is_dir($root)) {
+            $this->LogMessage(sprintf($this->Translate('The drive or share of the recording folder is not available: %s'), $base), KL_ERROR);
+            return false;
+        }
+        if (!@mkdir($base, 0750, true) && !is_dir($base)) {
+            $this->LogMessage(sprintf($this->Translate('Recording folder could not be created: %s'), $base), KL_ERROR);
+            return false;
+        }
+        $this->Log($this->Translate('System'), sprintf($this->Translate('Recording folder was missing and has been created: %s'), $base));
+        return true;
+    }
+
     /** Folder for today's files: base folder plus a day folder in the configured date format (created if needed). */
     private function TargetFolder(string $source, string $ownFolder = '', string $kind = ''): ?string
     {
-        $base = rtrim($ownFolder !== '' ? $ownFolder : $this->ReadPropertyString('LocalRecordPath'), '\\/');
-        if ($ownFolder !== '' && !is_dir($base)) {
-            @mkdir($base, 0750, true);
+        $base = rtrim(trim($ownFolder !== '' ? $ownFolder : $this->ReadPropertyString('LocalRecordPath')), '\\/');
+        if ($base === '') {
+            $this->LogMessage($this->Translate('No recording folder is entered (configuration, section Arming and recording).'), KL_ERROR);
+            return null;
         }
-        if ($base === '' || !is_dir($base) || !is_writable($base)) {
+        // 3.10: a deleted folder is created again, also the main recording folder
+        if (!is_dir($base) && !$this->CreateBaseFolder($base)) {
+            return null;
+        }
+        if (!is_dir($base) || !is_writable($base)) {
             $this->LogMessage(sprintf($this->Translate('Recording folder not found or not writable: %s'), $base), KL_ERROR);
             return null;
         }

@@ -3,6 +3,32 @@
 Jede Änderung wird hier festgehalten: Version, Datum, was geändert wurde, warum, und was nach dem Update einzustellen ist.
 Neueste Version oben.
 
+## 3.11 – 29.12.2026
+
+Grundlage: 3.10.
+
+### Geändert
+- **Erstes Bild sofort beim Öffnen:** Bei einem Ereignis mit Preset (z. B. Haustür) wird zuerst das Bild gemacht und erst danach zum Preset geschwenkt. Bisher schwenkte die Kamera gleichzeitig los, und das erste Bild war oft verwischt. *Warum:* Man soll sehen, wer aus der Tür kommt.
+- **Kürzere Pause nach dem Schwenk:** Statt fest mindestens 3 Sekunden wartet das Modul nach dem Schwenk nur noch die neue Einstellung „Fahrzeit der Kamera zum Preset“ (Standard 2 s). Danach folgen die Bilder im eingestellten Abstand.
+- **Haustür und Klingel warten nicht mehr auf das Video:** Bisher warteten die weiteren Bilder bis zu 6 Sekunden, bis die Aufnahme ihre ersten Bilder lieferte. Jetzt kommen sie sofort. Außerdem holt das Modul für Haustür und Klingel immer ein Einzelbild direkt von der Kamera. Das ist schärfer als ein Bild aus dem Video, weil es nicht durch die Videokompression geht. Alarm-Bilder kommen weiter aus dem laufenden Video.
+- **Genauere Zeitplanung:** Die Bilder werden auf Bruchteile von Sekunden genau geplant, statt in ganzen Sekunden. Öffnet sich die Tür während einer laufenden Serie erneut, gibt es sofort ein Bild.
+
+### Nach dem Update einstellen
+- „Fahrzeit der Kamera zum Preset“ passend zum Preset-Tempo einstellen (bei Tempo 6 reichen meist 1 bis 2 s).
+- Für schnellere Bilderserien den „Abstand“ bei Haustür auf 1 s stellen.
+- Unschärfe bei Bewegung kommt vor allem von der Belichtungszeit. In der Kamera ein kürzeres Shutter-Limit einstellen, z. B. 1/250 s am Tag.
+
+## 3.10 – 28.12.2026
+
+Grundlage: 3.9. Die Nummer 3.10 folgt auf 3.9 (zehnte Unterversion, nicht 3.1). Die Build-Nummer steigt auf 31, daran erkennt man die neuere Version eindeutig.
+
+### Geändert
+- **Aufnahmeordner wird neu angelegt:** Fehlt der Aufnahmeordner (z. B. `D:\Pictures\Cams\Aufnahmen`), legt das Modul ihn beim nächsten Video oder Bild selbst wieder an. Im Protokoll steht dann „Aufnahmeordner fehlte und wurde neu angelegt“. Bisher galt das nur für die eigenen Ordner von Haustür und Klingel. *Warum:* Nach dem Löschen des Ordners entstanden keine Videos mehr, die Testaufnahme meldete nur „Error“.
+- **Klare Meldungen statt Fehler:** Ist kein Ordner eingetragen, meldet das Modul das. Fehlt das Laufwerk oder die Netzwerkfreigabe (z. B. ein abgezogenes USB-Laufwerk), legt es nichts an und meldet „Laufwerk bzw. Freigabe des Aufnahmeordners ist nicht vorhanden“.
+
+### Nach dem Update einstellen
+- Nichts.
+
 ## 3.9 – 28.12.2026
 
 Grundlage: 3.8. Behebt drei kleinere Funde aus der Sicherheitsprüfung von 3.8.

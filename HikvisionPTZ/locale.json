@@ -343,7 +343,12 @@
             "Videos and pictures in separate sub folders": "Videos und Fotos in getrennten Unterordnern (…\\Tag\\Auslöser\\Videos bzw. Fotos)",
             "Skipped, no area drawn in the camera: %s": "Übersprungen, in der Kamera ist kein Bereich gezeichnet: %s",
             "Scene change detection": "Szenenwechselerkennung",
-            "The folder for the pictures of the recording is not safe and is not used: %s": "Der Ordner für die Bilder der Aufnahme ist nicht sicher und wird nicht verwendet: %s"
+            "The folder for the pictures of the recording is not safe and is not used: %s": "Der Ordner für die Bilder der Aufnahme ist nicht sicher und wird nicht verwendet: %s",
+            "No recording folder is entered (configuration, section Arming and recording).": "Es ist kein Aufnahmeordner eingetragen (Konfiguration, Bereich Scharfschaltung und Aufnahme).",
+            "The drive or share of the recording folder is not available: %s": "Das Laufwerk bzw. die Freigabe des Aufnahmeordners ist nicht vorhanden: %s",
+            "Recording folder could not be created: %s": "Der Aufnahmeordner konnte nicht angelegt werden: %s",
+            "Recording folder was missing and has been created: %s": "Aufnahmeordner fehlte und wurde neu angelegt: %s",
+            "Time the camera needs to reach the preset (pictures in between would be blurred)": "Fahrzeit der Kamera zum Preset (Bilder währenddessen wären verwischt)"
         }
     }
 }

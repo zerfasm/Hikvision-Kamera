@@ -138,6 +138,8 @@ IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und au
 - **Nur Schlüsselbilder:** weniger Rechenlast, neue Bilder kommen aber nur so oft, wie die Kamera Schlüsselbilder schickt (I-Frame-Intervall, oft alle 2 bis 4 s).
 - **Einzelne Schnappschüsse:** wie vor 3.1.
 
+**Ab 3.11:** Bei Haustür und Klingel kommt das erste Bild sofort, noch vor dem Schwenk zum Preset. Danach wartet das Modul die „Fahrzeit der Kamera zum Preset“ ab. Die Bilder für Haustür und Klingel sind immer Einzelbilder direkt von der Kamera, weil die schärfer sind als Bilder aus dem Video.
+
 **Haustür und Klingel (ab 3.1):** Die Alarmanlage ab 1.9.22 meldet beide getrennt. Dafür gibt es je einen eigenen Bildordner (Aufbau `Ordner\<Tag>\`), Anzahl und Abstand, für die Klingel auch ein Preset. Leerer Ordner = Aufnahmeordner. Videos liegen immer im Aufnahmeordner. „Haustür: bei jedem Öffnen Bilder ablegen“ gilt für das Öffnen ohne Video, mit Video gibt es immer Bilder.
 
 **Bilderserie:** Unter „Bilder pro Alarm“ stellst du ein, wie viele JPGs je Alarm gespeichert werden (Standard 5, 1 = nur ein Bild, 0 = während der ganzen Aufnahme), unter „Abstand“ die Sekunden dazwischen (Standard 2 s). Mehrere Bilder innerhalb einer Sekunde bekommen `_2`, `_3` … angehängt.
@@ -146,6 +148,7 @@ IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und au
 3. Aktionsbereich *Aufnahme und NAS*: „ffmpeg prüfen“, dann „Testaufnahme“.
 - Jede Datei ist so lang wie die eingestellte Aufnahmedauer; kommen währenddessen weitere Ereignisse, folgt die nächste Datei. Sie beginnt ab 3.1 etwa 3 s vor dem Ende der vorigen, damit nichts fehlt. Es läuft nie eine zweite Aufnahme wegen eines anderen Auslösers.
 - Von Hand gestoppt: Die laufende Datei wird noch zu Ende geschrieben, es folgt keine weitere.
+- Fehlt der Aufnahmeordner, legt das Modul ihn ab 3.10 selbst wieder an, solange das Laufwerk bzw. die Freigabe vorhanden ist.
 - Dateien dieser Instanz, die älter als die eingestellten Tage sind, werden automatisch gelöscht; leere alte Tagesordner verschwinden mit. Fremde Dateien und Ordner bleiben unberührt. Ausnahme ab 3.1: In den eigenen Ordnern für Haustür und Klingel löscht das Modul nach derselben Frist auch die alten Bilder des Kamera-Moduls der Alarmanlage (`Haustuer_…`, `Klingel_…`).
 
 ## Aufnahme auf NAS einrichten

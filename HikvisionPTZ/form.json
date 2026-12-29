@@ -582,6 +582,14 @@
                     ]
                 },
                 {
+                    "type": "NumberSpinner",
+                    "name": "PresetWait",
+                    "caption": "Time the camera needs to reach the preset (pictures in between would be blurred)",
+                    "suffix": " s",
+                    "minimum": 0,
+                    "maximum": 20
+                },
+                {
                     "type": "Label",
                     "caption": "Network storage (NAS)"
                 },
