@@ -315,8 +315,30 @@
             "caption": "Arming and recording",
             "items": [
                 {
+                    "type": "Select",
+                    "name": "RecordOnlyWhenArmed",
+                    "caption": "When does the camera monitor?",
+                    "options": [
+                        {
+                            "caption": "Always: detections stay on, recording on every alarm. Armed/disarmed changes nothing.",
+                            "value": false
+                        },
+                        {
+                            "caption": "Only when armed: the detections ticked below are switched with 'Armed', recording only when armed",
+                            "value": true
+                        }
+                    ],
+                    "onChange": "IPS_RequestAction($id, 'MonitorModeChanged', $RecordOnlyWhenArmed);"
+                },
+                {
                     "type": "Label",
-                    "caption": "The switch 'Armed' switches these detections on/off together:"
+                    "name": "MonitorHint",
+                    "caption": "Which detections run is set with the switch variables of the instance (object tree)."
+                },
+                {
+                    "type": "Label",
+                    "caption": "The switch 'Armed' switches these detections on/off together:",
+                    "name": "ArmInfo"
                 },
                 {
                     "type": "RowLayout",
@@ -336,7 +358,8 @@
                             "name": "ArmDetectMotion",
                             "caption": "Motion detection"
                         }
-                    ]
+                    ],
+                    "name": "ArmRow1"
                 },
                 {
                     "type": "RowLayout",
@@ -361,7 +384,8 @@
                             "name": "ArmDetectFace",
                             "caption": "Face detection"
                         }
-                    ]
+                    ],
+                    "name": "ArmRow2"
                 },
                 {
                     "type": "CheckBox",
@@ -372,11 +396,6 @@
                     "type": "CheckBox",
                     "name": "RecordOnAlarm",
                     "caption": "Record on alarm (SD card or NAS of the camera)"
-                },
-                {
-                    "type": "CheckBox",
-                    "name": "RecordOnlyWhenArmed",
-                    "caption": "Only record when armed"
                 },
                 {
                     "type": "NumberSpinner",

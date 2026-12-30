@@ -348,7 +348,11 @@
             "The drive or share of the recording folder is not available: %s": "Das Laufwerk bzw. die Freigabe des Aufnahmeordners ist nicht vorhanden: %s",
             "Recording folder could not be created: %s": "Der Aufnahmeordner konnte nicht angelegt werden: %s",
             "Recording folder was missing and has been created: %s": "Aufnahmeordner fehlte und wurde neu angelegt: %s",
-            "Time the camera needs to reach the preset (pictures in between would be blurred)": "Fahrzeit der Kamera zum Preset (Bilder währenddessen wären verwischt)"
+            "Time the camera needs to reach the preset (pictures in between would be blurred)": "Fahrzeit der Kamera zum Preset (Bilder währenddessen wären verwischt)",
+            "When does the camera monitor?": "Wann überwacht die Kamera?",
+            "Always: detections stay on, recording on every alarm. Armed/disarmed changes nothing.": "Immer: Erkennungen bleiben an, Aufnahme bei jedem Alarm. Scharf/Unscharf ändert nichts.",
+            "Only when armed: the detections ticked below are switched with 'Armed', recording only when armed": "Nur wenn scharf: die unten angehakten Erkennungen werden mit „Scharf“ geschaltet, Aufnahme nur wenn scharf",
+            "Which detections run is set with the switch variables of the instance (object tree).": "Welche Erkennungen laufen, stellst du mit den Schalter-Variablen der Instanz im Objektbaum ein."
         }
     }
 }

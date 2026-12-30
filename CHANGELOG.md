@@ -3,6 +3,20 @@
 Jede Änderung wird hier festgehalten: Version, Datum, was geändert wurde, warum, und was nach dem Update einzustellen ist.
 Neueste Version oben.
 
+## 3.14 – 30.12.2026
+
+Grundlage: 3.13.
+
+### Geändert
+- **Neue Auswahl „Wann überwacht die Kamera?“** im Bereich *Scharfschaltung und Aufnahme*. Sie ersetzt den Haken „Nur aufnehmen, wenn scharf geschaltet“.
+  - **Immer:** Die Erkennungen bleiben an und jeder Alarm wird aufgenommen. „Scharf“ und „Unscharf“ schalten keine Erkennung und kein Smart Tracking mehr, auch wenn bei den Erkennungen noch alte Haken gesetzt sind. Die Haken für die Scharfschaltung und für Smart Tracking sind dann ausgeblendet. Welche Erkennungen laufen, stellst du nur noch mit den Schalter-Variablen der Instanz im Objektbaum ein.
+  - **Nur wenn scharf:** Wie bisher. Die angehakten Erkennungen werden mit „Scharf“ ein- und ausgeschaltet, und aufgenommen wird nur, wenn scharf geschaltet ist.
+- *Warum:* Bei „immer aufnehmen“ hat „Unscharf“ trotzdem die angehakten Erkennungen (z. B. Einbruch, Sabotage) in der Kamera abgeschaltet. Das war verwirrend, weil dann nachts oder tagsüber nichts mehr erkannt wurde.
+
+### Nach dem Update einstellen
+- Nichts. Die bisherige Einstellung wird übernommen: War „Nur aufnehmen, wenn scharf geschaltet“ aus, steht die Auswahl auf „Immer“, sonst auf „Nur wenn scharf“.
+- Bei „Immer“: Erkennungen, die zuletzt durch „Unscharf“ ausgeschaltet wurden, einmal mit ihrem Schalter im Objektbaum wieder einschalten (z. B. „Einbruchserkennung“).
+
 ## 3.13 – 29.12.2026
 
 Grundlage: 3.12.

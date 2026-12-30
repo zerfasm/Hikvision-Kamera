@@ -444,6 +444,20 @@ class HikvisionPTZ extends IPSModule
                 }
             }
         }
+        // 3.14: the arming check boxes only matter for "Only when armed"
+        $onlyArmed = $this->ReadPropertyBoolean('RecordOnlyWhenArmed');
+        foreach ($form['elements'] as &$element) {
+            if (!isset($element['items'])) {
+                continue;
+            }
+            foreach ($element['items'] as &$item) {
+                if (in_array($item['name'] ?? '', ['ArmInfo', 'ArmRow1', 'ArmRow2', 'ArmTracking'], true)) {
+                    $item['visible'] = $onlyArmed;
+                }
+            }
+            unset($item);
+        }
+        unset($element);
         foreach ($form['elements'] as &$element) {
             if (($element['name'] ?? '') === 'ConnectionPanel') {
                 foreach ($element['items'] as &$item) {
@@ -526,6 +540,12 @@ class HikvisionPTZ extends IPSModule
                 return;
             case 'PictureTimer':
                 $this->TakePictures();
+                return;
+            case 'MonitorModeChanged':
+                // 3.14: show the arming check boxes only for "Only when armed" (takes effect with "Apply")
+                foreach (['ArmInfo', 'ArmRow1', 'ArmRow2', 'ArmTracking'] as $field) {
+                    $this->UpdateFormField($field, 'visible', (bool) $Value);
+                }
                 return;
             case 'InitialRead':
                 $this->SetTimerInterval('InitialRead', 0);
@@ -1405,8 +1425,10 @@ class HikvisionPTZ extends IPSModule
     {
         $failed = [];
         $noAreaList = [];
+        // 3.14: "When does the camera monitor?" = "Always": arming changes no detection and not the tracking
+        $always = !$this->ReadPropertyBoolean('RecordOnlyWhenArmed');
         foreach (array_keys(self::DETECTIONS) as $ident) {
-            if (!$this->ReadPropertyBoolean('Arm' . $ident)) {
+            if ($always || !$this->ReadPropertyBoolean('Arm' . $ident)) {
                 continue;
             }
             // 3.8 (from 3.4): detections without a drawn area are skipped without a PHP warning
@@ -1422,7 +1444,7 @@ class HikvisionPTZ extends IPSModule
         if (count($noAreaList) > 0) {
             $this->Log($this->Translate('System'), sprintf($this->Translate('Skipped, no area drawn in the camera: %s'), implode(', ', $noAreaList)));
         }
-        if ($this->ReadPropertyBoolean('ArmTracking') && $this->ReadAttributeString('Tracking') !== '') {
+        if (!$always && $this->ReadPropertyBoolean('ArmTracking') && $this->ReadAttributeString('Tracking') !== '') {
             if (!$this->SetTracking($Armed)) {
                 $failed[] = 'Tracking';
             }
