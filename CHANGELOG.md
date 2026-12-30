@@ -3,6 +3,20 @@
 Jede Änderung wird hier festgehalten: Version, Datum, was geändert wurde, warum, und was nach dem Update einzustellen ist.
 Neueste Version oben.
 
+## 3.15 – 30.12.2026
+
+Grundlage: 3.14.
+
+### Neu
+- **Video der Kamera mit Voraufnahme abholen:** Nach einem Kamera-Alarm wartet das Modul, bis die Kamera ihre eigene Aufnahme auf der Speicherkarte fertig hat, sucht sie über die Kamera-Schnittstelle (ISAPI ContentMgmt search/download), lädt sie herunter und legt sie als `Hik_<ID>_<Zeit>_Kamera.mp4` in den normalen Videos-Ordner. Mehrere Meldungen kurz hintereinander ergeben ein Video. Liefert die Kamera kein MP4, wird die Datei mit ffmpeg ohne Umrechnen in MP4 kopiert. Das Warten und Herunterladen läuft im Hintergrund über einen Timer. Gelingt es nicht, steht im Ereignisprotokoll „Kamera-Video nicht abgeholt“ mit dem Grund (z. B. fehlendes Recht „Wiedergabe“, kein Video auf der Karte, Kamera nimmt noch auf).
+- Neue Einstellungen in *Scharfschaltung und Aufnahme*: „Nach Kamera-Alarmen zusätzlich das Video der Kamera abholen“ (Standard aus) und „Wartezeit vor dem Abholen“ (Standard 60 s).
+- *Warum:* Die Aufnahme des PCs beginnt erst mit dem Alarm, die Sekunden davor fehlen. Die Kamera hat sie dank ihrer Voraufnahme. Die PC-Aufnahme bleibt unverändert als Reserve.
+
+### Nach dem Update einstellen
+- Den Haken „Nach Kamera-Alarmen zusätzlich das Video der Kamera abholen“ setzen und „Übernehmen“.
+- In der Kamera dem Benutzer, den das Modul verwendet, das Recht „Wiedergabe“ geben (Konfiguration > System > Benutzerverwaltung).
+- Die Wartezeit muss länger sein als der Nachlauf der Kamera (bei 30 s Nachlauf passen 60 s).
+
 ## 3.14 – 30.12.2026
 
 Grundlage: 3.13.

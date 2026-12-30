@@ -398,6 +398,28 @@
                     "caption": "Record on alarm (SD card or NAS of the camera)"
                 },
                 {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "CheckBox",
+                            "name": "CameraClips",
+                            "caption": "Also fetch the video of the camera (memory card, with pre-record) after camera alarms"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "CameraClipWait",
+                            "caption": "Wait before fetching",
+                            "suffix": " s",
+                            "minimum": 20,
+                            "maximum": 600
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "The camera user needs the right \"Playback\". The video arrives about a minute after the alarm, the PC recording stays as reserve."
+                },
+                {
                     "type": "NumberSpinner",
                     "name": "RecordDuration",
                     "caption": "Recording time after the last event",

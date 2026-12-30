@@ -278,6 +278,12 @@ class HikvisionPTZ extends IPSModule
         // 3.12: reading the camera after "Apply" runs in the background
         $this->RegisterTimer('InitialRead', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'InitialRead\', 0);');
         $this->RegisterAttributeString('DiscoveredFor', '');
+        // 3.15: videos of the camera's own recording (with pre-record) are fetched from its memory card
+        $this->RegisterPropertyBoolean('CameraClips', false);
+        $this->RegisterPropertyInteger('CameraClipWait', 60);
+        $this->RegisterAttributeString('ClipJobs', '[]');
+        $this->RegisterAttributeString('ClipsDone', '[]');
+        $this->RegisterTimer('Clips', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'ClipTimer\', 0);');
         $this->RegisterPropertyString('NASAddress', '');
         $this->RegisterPropertyString('NASPath', '');
         $this->RegisterPropertyString('NASType', 'NFS');
@@ -540,6 +546,9 @@ class HikvisionPTZ extends IPSModule
                 return;
             case 'PictureTimer':
                 $this->TakePictures();
+                return;
+            case 'ClipTimer':
+                $this->FetchClips();
                 return;
             case 'MonitorModeChanged':
                 // 3.14: show the arming check boxes only for "Only when armed" (takes effect with "Apply")
@@ -2654,6 +2663,9 @@ HTML;
         if ($record) {
             $this->RecordOrExtend($this->ReadPropertyString('CameraFolder'), !$wasActive, $cameraLabel);
         }
+        if ($record && $this->ReadPropertyBoolean('CameraClips')) {
+            $this->NoteClip($cameraLabel);
+        }
         // Pictures only on the rising edge, cameras repeat events every second
         if ($active && !$wasActive) {
             if ($record) {
@@ -3292,6 +3304,9 @@ HTML;
     }
 
     /** Performs an ISAPI request. Returns the response body or false. */
+    /** HTTP status of the last request (0 = no connection), for clear messages. */
+    private $lastCode = 0;
+
     private function Request(string $method, string $path, ?string $body = null, bool $quiet = false)
     {
         $host = $this->ReadPropertyString('Host');
@@ -3329,6 +3344,7 @@ HTML;
         $error = curl_error($ch);
         $errno = curl_errno($ch);
         curl_close($ch);
+        $this->lastCode = $response === false ? 0 : $code;
 
         if ($response === false && $errno === 90) { // CURLE_SSL_PINNEDPUBKEYNOTMATCH
             $this->SetConnection(false, 202);
@@ -3370,6 +3386,317 @@ HTML;
             return false;
         }
         return $response;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // 3.15: videos of the camera's own recording, fetched from its memory card after the alarm.
+    // They contain the pre-record time of the camera (seconds before the event). The recording of
+    // the PC (ffmpeg) keeps running as before, as a reserve if fetching fails.
+    // ---------------------------------------------------------------------------------------------
+
+    /** How often the search is repeated when the camera has not finished its file yet. */
+    private const CLIP_TRIES = 6;
+    /** Seconds between two tries. */
+    private const CLIP_RETRY = 30;
+    /** Upper limit for one download, so that a wrong answer can not fill the disk. */
+    private const CLIP_MAX_BYTES = 600 * 1024 * 1024;
+
+    private function ChangeClipJobs(callable $change): array
+    {
+        $name = 'HIKPTZ.Clips.' . $this->InstanceID;
+        $locked = IPS_SemaphoreEnter($name, 5000);
+        try {
+            $jobs = array_values($change(json_decode($this->ReadAttributeString('ClipJobs'), true) ?: []));
+            $this->WriteAttributeString('ClipJobs', json_encode($jobs));
+            if (count($jobs) === 0) {
+                $this->SetTimerInterval('Clips', 0);
+            } else {
+                $next = min(array_column($jobs, 'due'));
+                $this->SetTimerInterval('Clips', max(1, $next - time()) * 1000);
+            }
+        } finally {
+            if ($locked) {
+                IPS_SemaphoreLeave($name);
+            }
+        }
+        return $jobs;
+    }
+
+    /** Camera event: remember the time; events close together end up in one job (the camera writes one file). */
+    private function NoteClip(string $label): void
+    {
+        $now = time();
+        $wait = max(20, $this->ReadPropertyInteger('CameraClipWait'));
+        $this->ChangeClipJobs(function (array $jobs) use ($now, $wait, $label): array {
+            foreach ($jobs as &$job) {
+                if ($job['tries'] === 0 && $now - $job['last'] <= $wait) {
+                    $job['last'] = $now;
+                    $job['due'] = $now + $wait;
+                    return $jobs;
+                }
+            }
+            unset($job);
+            $jobs[] = ['first' => $now, 'last' => $now, 'due' => $now + $wait, 'tries' => 0, 'label' => $label,
+                'source' => $this->ReadPropertyString('CameraFolder')];
+            return $jobs;
+        });
+    }
+
+    /** Timer: searches the memory card for the due jobs and downloads the videos. */
+    private function FetchClips(): void
+    {
+        $now = time();
+        $jobs = json_decode($this->ReadAttributeString('ClipJobs'), true) ?: [];
+        $due = array_values(array_filter($jobs, static function (array $job) use ($now): bool {
+            return $job['due'] <= $now;
+        }));
+        if (count($due) === 0) {
+            $this->ChangeClipJobs(static function (array $jobs): array {
+                return $jobs;
+            });
+            return;
+        }
+        $results = [];
+        foreach ($due as $job) {
+            $results[$job['first']] = $this->FetchClip($job);
+        }
+        $this->ChangeClipJobs(function (array $jobs) use ($results, $now): array {
+            $keep = [];
+            foreach ($jobs as $job) {
+                if (!isset($results[$job['first']])) {
+                    $keep[] = $job;
+                    continue;
+                }
+                $job['tries']++;
+                if ($results[$job['first']] === 'retry' && $job['tries'] < self::CLIP_TRIES) {
+                    $job['due'] = $now + self::CLIP_RETRY;
+                    $keep[] = $job;
+                }
+            }
+            return $keep;
+        });
+    }
+
+    /** One job. Returns 'done', 'retry' or 'failed'; a final failure is written to the event log. */
+    private function FetchClip(array $job): string
+    {
+        $last = $job['tries'] + 1 >= self::CLIP_TRIES;
+        $label = $job['label'];
+        $fail = function (string $text) use ($label): string {
+            $this->Log($label, $this->Translate('Camera video not fetched') . ': ' . $text);
+            return 'failed';
+        };
+
+        $items = $this->SearchClips($job['first'], $job['last']);
+        if ($items === null) {
+            if ($this->lastCode === 401 || $this->lastCode === 403) {
+                return $fail($this->Translate('the camera user may not search recordings. Give the user the right "Playback" in the camera (Configuration > System > User management).'));
+            }
+            if (!$last) {
+                return 'retry';
+            }
+            return $fail($this->lastCode === 0
+                ? $this->Translate('camera not reachable.')
+                : sprintf($this->Translate('the camera rejected the search (HTTP %d). Possibly not supported by this camera; the PC recording is kept.'), $this->lastCode));
+        }
+        if (count($items) === 0) {
+            return $last ? $fail($this->Translate('no video found on the memory card for this time. Check in the camera: recording schedule "Event", the detection links "Trigger recording" and the memory card.')) : 'retry';
+        }
+        foreach ($items as $item) {
+            if ($item['end'] > time() - 2) {
+                // the camera is still writing (post-record time): try again later
+                return $last ? $fail($this->Translate('the camera was still recording. Increase "Wait before fetching".')) : 'retry';
+            }
+        }
+
+        $done = json_decode($this->ReadAttributeString('ClipsDone'), true) ?: [];
+        $folder = null;
+        foreach ($items as $item) {
+            if (in_array($item['uri'], $done, true)) {
+                continue; // already fetched for an earlier event (same file of the camera)
+            }
+            $folder = $folder ?? $this->TargetFolder($job['source'], '', 'Videos');
+            if ($folder === null) {
+                return $fail($this->Translate('recording folder not available.'));
+            }
+            $file = $folder . DIRECTORY_SEPARATOR . sprintf('Hik_%d_%s_%s.mp4', $this->InstanceID, date('Y-m-d_H-i-s', $item['start']), $this->Translate('Camera'));
+            $error = $this->DownloadClip($item['uri'], $file);
+            if ($error !== '') {
+                if ($last || $this->lastCode === 401 || $this->lastCode === 403) {
+                    return $fail($error);
+                }
+                return 'retry';
+            }
+            $done[] = $item['uri'];
+            $this->WriteAttributeString('ClipsDone', json_encode(array_slice($done, -50)));
+            $this->Log($label, sprintf($this->Translate('Camera video fetched (%d s, from %s)'), max(1, $item['end'] - $item['start']), date('H:i:s', $item['start'])), $this->RelativePath($file));
+        }
+        return 'done';
+    }
+
+    /**
+     * Searches the recordings of the camera that overlap the time of the event.
+     * Many Hikvision cameras give local times with a "Z" (meant as UTC), others real UTC: both are accepted.
+     * Returns null if the search failed, otherwise a list of ['uri', 'start', 'end'] (local Unix times).
+     */
+    private function SearchClips(int $first, int $lastEvent): ?array
+    {
+        $offset = abs((int) date('Z'));
+        $from = $first - 120 - $offset;
+        $to = time() + 60 + $offset;
+        $track = $this->Channel() * 100 + 1;
+        $id = sprintf('%04X%04X-%04X-%04X-%04X-%04X%04X%04X', mt_rand(0, 65535), mt_rand(0, 65535), mt_rand(0, 65535), mt_rand(16384, 20479), mt_rand(32768, 49151), mt_rand(0, 65535), mt_rand(0, 65535), mt_rand(0, 65535));
+        $body = '<?xml version="1.0" encoding="UTF-8"?><CMSearchDescription><searchID>' . $id . '</searchID>'
+            . '<trackList><trackID>' . $track . '</trackID></trackList>'
+            . '<timeSpanList><timeSpan><startTime>' . date('Y-m-d\TH:i:s\Z', $from) . '</startTime><endTime>' . date('Y-m-d\TH:i:s\Z', $to) . '</endTime></timeSpan></timeSpanList>'
+            . '<maxResults>50</maxResults><searchResultPostion>0</searchResultPostion>'
+            . '<metadataList><metadataDescriptor>//recordType.meta.std-cgi.com</metadataDescriptor></metadataList></CMSearchDescription>';
+        $response = $this->Request('POST', '/ISAPI/ContentMgmt/search', $body, true);
+        if ($response === false) {
+            return null;
+        }
+        $xp = $this->XPath($response);
+        if ($xp === null) {
+            return null;
+        }
+        $items = [];
+        foreach ($xp->query('//*[local-name()="searchMatchItem"]') as $node) {
+            $uri = $this->DeepValue($xp, $node, 'playbackURI');
+            $start = $this->DeepValue($xp, $node, 'startTime');
+            $end = $this->DeepValue($xp, $node, 'endTime');
+            if ($uri === null || $start === null || $end === null) {
+                continue;
+            }
+            // two readings of the time; the one that overlaps the event counts
+            foreach ([false, true] as $utc) {
+                $s = $this->CameraTime($start, $utc);
+                $e = $this->CameraTime($end, $utc);
+                if ($s !== null && $e !== null && $s <= $lastEvent + 15 && $e >= $first - 15) {
+                    $items[] = ['uri' => $uri, 'start' => $s, 'end' => $e];
+                    break;
+                }
+            }
+        }
+        return $items;
+    }
+
+    /** First element of this name anywhere below the node. */
+    private function DeepValue(DOMXPath $xp, DOMNode $context, string $element): ?string
+    {
+        $nodes = $xp->query(".//*[local-name()='" . $element . "']", $context);
+        return ($nodes !== false && $nodes->length > 0) ? trim($nodes->item(0)->nodeValue) : null;
+    }
+
+    private function CameraTime(string $text, bool $utc): ?int
+    {
+        $text = trim($text);
+        if ($utc) {
+            $t = strtotime($text);
+        } else {
+            $t = strtotime(preg_replace('/(Z|[+-]\d\d:?\d\d)$/', '', $text));
+        }
+        return $t === false ? null : $t;
+    }
+
+    /** Downloads one recording into the file. Returns '' or a readable error. */
+    private function DownloadClip(string $uri, string $file): string
+    {
+        $raw = $file . '.part';
+        $body = '<?xml version="1.0" encoding="UTF-8"?><downloadRequest><playbackURI>' . htmlspecialchars($uri, ENT_XML1) . '</playbackURI></downloadRequest>';
+        $error = '';
+        foreach (['GET', 'POST'] as $method) {
+            $error = $this->DownloadTo($method, '/ISAPI/ContentMgmt/download', $body, $raw);
+            if ($error === '' || $this->lastCode === 401 || $this->lastCode === 403 || $this->lastCode === 0) {
+                break;
+            }
+        }
+        if ($error !== '') {
+            @unlink($raw);
+            return $error;
+        }
+        $head = (string) @file_get_contents($raw, false, null, 0, 12);
+        if (substr($head, 4, 4) === 'ftyp') {
+            @unlink($file);
+            return @rename($raw, $file) ? '' : $this->Translate('file could not be saved.');
+        }
+        // other container (e.g. MPEG-PS of the camera): copy into MP4 with ffmpeg, without converting the picture
+        $ffmpeg = $this->ReadPropertyString('FFmpegPath');
+        $args = sprintf('-hide_banner -loglevel error -y -i "%s" -map 0:v:0 -c:v copy -an -movflags +faststart "%s"', $raw, $file);
+        if (function_exists('IPS_Execute')) {
+            IPS_Execute($ffmpeg, $args, false, true);
+        } else {
+            exec(escapeshellcmd($ffmpeg) . ' ' . $args . ' > /dev/null 2>&1');
+        }
+        if (is_file($file) && filesize($file) > 0) {
+            @unlink($raw);
+            return '';
+        }
+        // keep the original file of the camera, it can be played with VLC
+        $keep = preg_replace('/\.mp4$/', '.ps', $file);
+        @rename($raw, $keep);
+        $this->LogMessage(sprintf($this->Translate('Camera video saved in the original format of the camera: %s'), $keep), KL_WARNING);
+        return '';
+    }
+
+    /** Streams a camera answer into a file (not into memory). Same connection rules as Request(). */
+    private function DownloadTo(string $method, string $path, string $body, string $target): string
+    {
+        $https = $this->ReadPropertyBoolean('UseHTTPS');
+        $url = sprintf('%s://%s:%d%s', $https ? 'https' : 'http', $this->ReadPropertyString('Host'), $this->ReadPropertyInteger('Port'), $path);
+        $fp = @fopen($target, 'wb');
+        if ($fp === false) {
+            $this->lastCode = -1;
+            return $this->Translate('file could not be saved.');
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST    => $method,
+            CURLOPT_POSTFIELDS       => $body,
+            CURLOPT_FILE             => $fp,
+            CURLOPT_HTTPAUTH         => $https ? (CURLAUTH_DIGEST | CURLAUTH_BASIC) : CURLAUTH_DIGEST,
+            CURLOPT_USERPWD          => $this->ReadPropertyString('Username') . ':' . $this->ReadPropertyString('Password'),
+            CURLOPT_CONNECTTIMEOUT   => max(1, $this->ReadPropertyInteger('Timeout')),
+            CURLOPT_TIMEOUT          => 600,
+            CURLOPT_SSL_VERIFYPEER   => $this->ReadPropertyBoolean('VerifySSL'),
+            CURLOPT_SSL_VERIFYHOST   => $this->ReadPropertyBoolean('VerifySSL') ? 2 : 0,
+            CURLOPT_HTTPHEADER       => ['Content-Type: application/xml; charset="UTF-8"'],
+            CURLOPT_NOPROGRESS       => false,
+            CURLOPT_XFERINFOFUNCTION => static function ($ch, $total, $now): int {
+                return $now > self::CLIP_MAX_BYTES ? 1 : 0;
+            }
+        ]);
+        $pin = $this->ReadAttributeString('CertPin');
+        if ($https && $pin !== '') {
+            curl_setopt($ch, CURLOPT_PINNEDPUBLICKEY, 'sha256//' . $pin);
+        }
+        $this->SendDebug('Download', $method . ' ' . $path . ' ' . $this->Mask($body), 0);
+        $ok = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $errno = curl_errno($ch);
+        $error = curl_error($ch);
+        curl_close($ch);
+        fclose($fp);
+        $this->lastCode = $ok === false ? 0 : $code;
+        clearstatcache(true, $target);
+        $size = (int) @filesize($target);
+        $this->SendDebug('Download', sprintf('HTTP %d, %d bytes %s', $code, $size, $error), 0);
+        if ($ok === false) {
+            if ($errno === 42) { // aborted by the size limit
+                return $this->Translate('answer of the camera too large, download stopped.');
+            }
+            return sprintf($this->Translate('download failed: %s'), $errno === 90 ? $this->Translate('certificate does not match') : $error);
+        }
+        if ($code === 401 || $code === 403) {
+            return $this->Translate('the camera user may not download recordings. Give the user the right "Playback" in the camera (Configuration > System > User management).');
+        }
+        if ($code < 200 || $code >= 300) {
+            return sprintf($this->Translate('the camera rejected the download (HTTP %d).'), $code);
+        }
+        $head = (string) @file_get_contents($target, false, null, 0, 64);
+        if ($size < 1024 || strpos(ltrim($head), '<') === 0) {
+            return $this->Translate('the camera sent no video.');
+        }
+        return '';
     }
 
     private function SetConnection(bool $online, int $status): void

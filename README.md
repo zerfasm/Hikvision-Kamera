@@ -17,7 +17,7 @@ Entwickelt für die **DS-2DE4A220IW-DE** (2 MP, 20-fach Zoom, IR, Mini-PTZ), fun
 | Ereignisse | Schnappschuss automatisch bei Alarmbeginn, Empfang per WebHook (Alarmserver der Kamera), Variablen für Bewegung, Linie, Einbruch, Bereich betreten/verlassen, Sabotage, Szenenwechsel, Gesichtserkennung, letztes Ereignis + Zeitpunkt, automatisches Zurücksetzen |
 | Scharfschaltung | Auswahl „Wann überwacht die Kamera?“: *Immer* (Erkennungen bleiben an, jeder Alarm wird aufgenommen, „Scharf“ ändert nichts) oder *Nur wenn scharf* (Schalter „Scharf“ schaltet die ausgewählten Erkennungen gemeinsam ein/aus, auf Wunsch auch Smart Tracking, Aufnahme nur wenn scharf) |
 | Smart Tracking | Schalter „Smart Tracking (Objekt folgen)“: die Kamera folgt einer erkannten Person selbst (Schnittstelle wird automatisch gesucht) |
-| Aufnahme | Aufnahme bei Alarm auf SD-Karte oder NAS der Kamera (Start durch IP-Symcon, Stopp nach einstellbarer Zeit nach dem letzten Ereignis), manueller Aufnahme-Schalter, NAS (NFS/SMB) eintragen und formatieren, Speicherstatus und freier Platz |
+| Aufnahme | Auf Wunsch Abholen des Kamera-Videos mit Voraufnahme von der Speicherkarte (ab 3.15). Aufnahme bei Alarm auf SD-Karte oder NAS der Kamera (Start durch IP-Symcon, Stopp nach einstellbarer Zeit nach dem letzten Ereignis), manueller Aufnahme-Schalter, NAS (NFS/SMB) eintragen und formatieren, Speicherstatus und freier Platz |
 | Auslöser | Variablen aus IP-Symcon (Tür-/Fensterkontakte, Klingel) schwenken die Kamera auf ein Preset, starten bzw. verlängern die Aufnahme und machen ein Foto; je Auslöser „nur wenn scharf“ und „umkehren“ |
 | Ereignisprotokoll | HTML-Box mit Zeitstempel (Sekunden): Kamera-Ereignisse, jede Änderung der Auslöser (Tür/Fenster/Klingel), Schwenk, Scharf/Unscharf, Aufnahme gestartet/verlängert/beendet und Fotos mit Dateinamen; zusätzlich Protokolldatei je Tag im Aufnahmeordner |
 | Medien | Live-Ansicht als HTML-Box mit festem 16:9-Seitenverhältnis, Schnappschuss-Bild (auf Anforderung oder zyklisch), RTSP-Livestream (Haupt-/Sub-/Drittstream) |
@@ -150,6 +150,15 @@ IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und au
 - Von Hand gestoppt: Die laufende Datei wird noch zu Ende geschrieben, es folgt keine weitere.
 - Fehlt der Aufnahmeordner, legt das Modul ihn ab 3.10 selbst wieder an, solange das Laufwerk bzw. die Freigabe vorhanden ist.
 - Dateien dieser Instanz, die älter als die eingestellten Tage sind, werden automatisch gelöscht; leere alte Tagesordner verschwinden mit. Fremde Dateien und Ordner bleiben unberührt. Ausnahme ab 3.1: In den eigenen Ordnern für Haustür und Klingel löscht das Modul nach derselben Frist auch die alten Bilder des Kamera-Moduls der Alarmanlage (`Haustuer_…`, `Klingel_…`).
+
+## Video der Kamera mit Voraufnahme abholen (ab 3.15)
+
+Die Aufnahme des PCs beginnt erst mit dem Alarm. Die Kamera selbst nimmt mit ihrer Voraufnahme auch die Sekunden davor auf. Mit dem Haken *Nach Kamera-Alarmen zusätzlich das Video der Kamera abholen* holt das Modul nach jedem Kamera-Alarm dieses Video von der Speicherkarte und legt es als `Hik_<ID>_<Zeit>_Kamera.mp4` in denselben Ordner wie die PC-Aufnahme. Die PC-Aufnahme läuft weiter als Reserve.
+
+- In der Kamera: Speicherkarte eingesetzt, Aufnahmezeitplan „Ereignis“, bei der Erkennung die Verknüpfung „Aufnahme auslösen“, Voraufnahme und Nachlauf nach Wunsch (z. B. 10 s und 30 s).
+- Der Kamera-Benutzer des Moduls braucht das Recht „Wiedergabe“.
+- *Wartezeit vor dem Abholen*: Zeit nach dem letzten Ereignis, bis die Kamera ihre Datei fertig hat (Standard 60 s, mindestens den Nachlauf plus etwas Reserve). Ist die Kamera dann noch nicht fertig, versucht es das Modul alle 30 s erneut, bis zu sechs Mal.
+- Klappt es nicht, steht im Ereignisprotokoll „Kamera-Video nicht abgeholt“ mit dem Grund.
 
 ## Aufnahme auf NAS einrichten
 1. Auf dem NAS eine Freigabe anlegen (NFS: Schreibrecht für die IP der Kamera; SMB: eigener Benutzer). Hikvision braucht eine **leere** Freigabe.

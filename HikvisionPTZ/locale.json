@@ -352,7 +352,27 @@
             "When does the camera monitor?": "Wann überwacht die Kamera?",
             "Always: detections stay on, recording on every alarm. Armed/disarmed changes nothing.": "Immer: Erkennungen bleiben an, Aufnahme bei jedem Alarm. Scharf/Unscharf ändert nichts.",
             "Only when armed: the detections ticked below are switched with 'Armed', recording only when armed": "Nur wenn scharf: die unten angehakten Erkennungen werden mit „Scharf“ geschaltet, Aufnahme nur wenn scharf",
-            "Which detections run is set with the switch variables of the instance (object tree).": "Welche Erkennungen laufen, stellst du mit den Schalter-Variablen der Instanz im Objektbaum ein."
+            "Which detections run is set with the switch variables of the instance (object tree).": "Welche Erkennungen laufen, stellst du mit den Schalter-Variablen der Instanz im Objektbaum ein.",
+            "Also fetch the video of the camera (memory card, with pre-record) after camera alarms": "Nach Kamera-Alarmen zusätzlich das Video der Kamera abholen (Speicherkarte, mit Voraufnahme)",
+            "Wait before fetching": "Wartezeit vor dem Abholen",
+            "The camera user needs the right \"Playback\". The video arrives about a minute after the alarm, the PC recording stays as reserve.": "Der Kamera-Benutzer braucht das Recht „Wiedergabe“. Das Video kommt etwa eine Minute nach dem Alarm, die Aufnahme des PCs bleibt als Reserve.",
+            "Camera video not fetched": "Kamera-Video nicht abgeholt",
+            "the camera user may not search recordings. Give the user the right \"Playback\" in the camera (Configuration > System > User management).": "der Kamera-Benutzer darf keine Aufnahmen suchen. Gib ihm in der Kamera das Recht „Wiedergabe“ (Konfiguration > System > Benutzerverwaltung).",
+            "camera not reachable.": "Kamera nicht erreichbar.",
+            "the camera rejected the search (HTTP %d). Possibly not supported by this camera; the PC recording is kept.": "die Kamera hat die Suche abgelehnt (HTTP %d). Eventuell kann diese Kamera das nicht, die Aufnahme des PCs bleibt.",
+            "no video found on the memory card for this time. Check in the camera: recording schedule \"Event\", the detection links \"Trigger recording\" and the memory card.": "auf der Speicherkarte gibt es zu dieser Zeit kein Video. Bitte in der Kamera prüfen: Aufnahmezeitplan „Ereignis“, bei der Erkennung die Verknüpfung „Aufnahme auslösen“ und die Speicherkarte.",
+            "the camera was still recording. Increase \"Wait before fetching\".": "die Kamera hat noch aufgenommen. Bitte die „Wartezeit vor dem Abholen“ erhöhen.",
+            "recording folder not available.": "Aufnahmeordner nicht verfügbar.",
+            "Camera": "Kamera",
+            "Camera video fetched (%d s, from %s)": "Kamera-Video abgeholt (%d s, ab %s)",
+            "file could not be saved.": "Datei konnte nicht gespeichert werden.",
+            "Camera video saved in the original format of the camera: %s": "Kamera-Video im Originalformat der Kamera gespeichert: %s",
+            "answer of the camera too large, download stopped.": "Antwort der Kamera zu groß, Download abgebrochen.",
+            "download failed: %s": "Download fehlgeschlagen: %s",
+            "certificate does not match": "Zertifikat passt nicht",
+            "the camera user may not download recordings. Give the user the right \"Playback\" in the camera (Configuration > System > User management).": "der Kamera-Benutzer darf keine Aufnahmen herunterladen. Gib ihm in der Kamera das Recht „Wiedergabe“ (Konfiguration > System > Benutzerverwaltung).",
+            "the camera rejected the download (HTTP %d).": "die Kamera hat den Download abgelehnt (HTTP %d).",
+            "the camera sent no video.": "die Kamera hat kein Video geschickt."
         }
     }
 }
