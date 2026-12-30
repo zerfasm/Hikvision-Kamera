@@ -3515,7 +3515,14 @@ HTML;
             if (in_array($item['uri'], $done, true)) {
                 continue; // already fetched for an earlier event (same file of the camera)
             }
-            $folder = $folder ?? $this->TargetFolder($job['source'], '', 'Videos');
+            // 3.16: own folder next to "Videos" and "Fotos" (also when these sub folders are switched off)
+            $folder = $folder ?? $this->TargetFolder($job['source'], '', 'Card videos');
+            if ($folder !== null && !$this->ReadPropertyBoolean('MediaFolders')) {
+                $folder .= DIRECTORY_SEPARATOR . $this->Translate('Card videos');
+                if (!is_dir($folder) && !@mkdir($folder, 0750, true)) {
+                    $folder = null;
+                }
+            }
             if ($folder === null) {
                 return $fail($this->Translate('recording folder not available.'));
             }

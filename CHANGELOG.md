@@ -3,6 +3,16 @@
 Jede Änderung wird hier festgehalten: Version, Datum, was geändert wurde, warum, und was nach dem Update einzustellen ist.
 Neueste Version oben.
 
+## 3.16 – 30.12.2026
+
+Grundlage: 3.15.
+
+### Geändert
+- **Eigener Ordner für die Videos von der Speicherkarte:** Die abgeholten Kamera-Videos landen jetzt in `Videos_Speicherkarte` neben `Videos` und `Fotos`, z. B. `2026-12-30\Kamera\Videos_Speicherkarte\Hik_<ID>_<Zeit>_Kamera.mp4`. Den Ordner gibt es auch, wenn die Unterordner Videos/Fotos ausgeschaltet sind. Das automatische Löschen nach Tagen gilt auch für diesen Ordner. *Warum:* damit man auf einen Blick sieht, welche Videos von der Kamera geholt wurden.
+
+### Nach dem Update einstellen
+- Nichts.
+
 ## 3.15 – 30.12.2026
 
 Grundlage: 3.14.

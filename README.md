@@ -153,7 +153,7 @@ IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und au
 
 ## Video der Kamera mit Voraufnahme abholen (ab 3.15)
 
-Die Aufnahme des PCs beginnt erst mit dem Alarm. Die Kamera selbst nimmt mit ihrer Voraufnahme auch die Sekunden davor auf. Mit dem Haken *Nach Kamera-Alarmen zusätzlich das Video der Kamera abholen* holt das Modul nach jedem Kamera-Alarm dieses Video von der Speicherkarte und legt es als `Hik_<ID>_<Zeit>_Kamera.mp4` in denselben Ordner wie die PC-Aufnahme. Die PC-Aufnahme läuft weiter als Reserve.
+Die Aufnahme des PCs beginnt erst mit dem Alarm. Die Kamera selbst nimmt mit ihrer Voraufnahme auch die Sekunden davor auf. Mit dem Haken *Nach Kamera-Alarmen zusätzlich das Video der Kamera abholen* holt das Modul nach jedem Kamera-Alarm dieses Video von der Speicherkarte und legt es als `Hik_<ID>_<Zeit>_Kamera.mp4` in einen eigenen Ordner `Videos_Speicherkarte` neben `Videos` und `Fotos` (ab 3.16), z. B. `2026-12-30\Kamera\Videos_Speicherkarte`. Das Löschen nach Tagen gilt auch dort. Die PC-Aufnahme läuft weiter als Reserve.
 
 - In der Kamera: Speicherkarte eingesetzt, Aufnahmezeitplan „Ereignis“, bei der Erkennung die Verknüpfung „Aufnahme auslösen“, Voraufnahme und Nachlauf nach Wunsch (z. B. 10 s und 30 s).
 - Der Kamera-Benutzer des Moduls braucht das Recht „Wiedergabe“.

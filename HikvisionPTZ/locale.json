@@ -372,7 +372,8 @@
             "certificate does not match": "Zertifikat passt nicht",
             "the camera user may not download recordings. Give the user the right \"Playback\" in the camera (Configuration > System > User management).": "der Kamera-Benutzer darf keine Aufnahmen herunterladen. Gib ihm in der Kamera das Recht „Wiedergabe“ (Konfiguration > System > Benutzerverwaltung).",
             "the camera rejected the download (HTTP %d).": "die Kamera hat den Download abgelehnt (HTTP %d).",
-            "the camera sent no video.": "die Kamera hat kein Video geschickt."
+            "the camera sent no video.": "die Kamera hat kein Video geschickt.",
+            "Card videos": "Videos_Speicherkarte"
         }
     }
 }
