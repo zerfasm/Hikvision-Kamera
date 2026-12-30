@@ -151,6 +151,10 @@ IP-Symcon nimmt bei Alarm selbst mit **ffmpeg** auf und legt MP4-Dateien (und au
 - Fehlt der Aufnahmeordner, legt das Modul ihn ab 3.10 selbst wieder an, solange das Laufwerk bzw. die Freigabe vorhanden ist.
 - Dateien dieser Instanz, die älter als die eingestellten Tage sind, werden automatisch gelöscht; leere alte Tagesordner verschwinden mit. Fremde Dateien und Ordner bleiben unberührt. Ausnahme ab 3.1: In den eigenen Ordnern für Haustür und Klingel löscht das Modul nach derselben Frist auch die alten Bilder des Kamera-Moduls der Alarmanlage (`Haustuer_…`, `Klingel_…`).
 
+## Bild in Bereitschaft (ab 3.17)
+
+Ein Einzelbild der Kamera braucht 1,5 bis 2 Sekunden. Mit dem Haken *Bild in Bereitschaft halten* läuft ffmpeg dauerhaft und hält ständig ein aktuelles Bild bereit. Bei Haustür und Klingel werden dann sofort und in den ersten drei Sekunden je ein Bild pro Sekunde aus der Bereitschaft gespeichert (ab 3.18), danach folgen scharfe Einzelbilder der Kamera. Kostet eine dauerhafte Verbindung zur Kamera und etwas Rechenzeit auf dem PC.
+
 ## Video der Kamera mit Voraufnahme abholen (ab 3.15)
 
 Die Aufnahme des PCs beginnt erst mit dem Alarm. Die Kamera selbst nimmt mit ihrer Voraufnahme auch die Sekunden davor auf. Mit dem Haken *Nach Kamera-Alarmen zusätzlich das Video der Kamera abholen* holt das Modul nach jedem Kamera-Alarm dieses Video von der Speicherkarte und legt es als `Hik_<ID>_<Zeit>_Kamera.mp4` in einen eigenen Ordner `Videos_Speicherkarte` neben `Videos` und `Fotos` (ab 3.16), z. B. `2026-12-30\Kamera\Videos_Speicherkarte`. Das Löschen nach Tagen gilt auch dort. Die PC-Aufnahme läuft weiter als Reserve.

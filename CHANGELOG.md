@@ -3,6 +3,33 @@
 Jede Änderung wird hier festgehalten: Version, Datum, was geändert wurde, warum, und was nach dem Update einzustellen ist.
 Neueste Version oben.
 
+## 3.18 – 30.12.2026
+
+Grundlage: 3.17.
+
+### Geändert
+- **Mehr Bilder in den ersten Sekunden:** Mit „Bild in Bereitschaft halten“ speichert das Modul bei Haustür und Klingel jetzt nicht nur das erste Bild aus der Bereitschaft, sondern noch drei weitere, eines pro Sekunde (nach 0, 1, 2 und 3 s, nur wirklich neue Bilder). Danach folgen wie bisher die scharfen Einzelbilder der Kamera. Die Bilder zählen zur eingestellten Anzahl. Gibt es kein Bereitschaftsbild, geht es sofort mit Einzelbildern der Kamera weiter.
+- *Warum:* Das Bereitschaftsbild hängt durch den Videostream etwa 0,5 bis 1 Sekunde hinterher, das erste Bild zeigt also oft noch die geschlossene Tür. Das nächste Einzelbild der Kamera kam erst nach 3 bis 4 Sekunden. Der Moment, in dem jemand in der Tür steht, fehlte. Gemessen gegen eine nachgebaute Kamera: Bilder nach 0, 1, 2 und 3 s, danach Einzelbilder nach etwa 5,5 und 8 s.
+
+### Nach dem Update einstellen
+- Nichts. Wirkt nur mit „Bild in Bereitschaft halten“.
+
+## 3.17 – 30.12.2026
+
+Grundlage: 3.16.
+
+### Neu
+- **Bild in Bereitschaft (schnelles erstes Haustür- und Klingelbild):** Neue Einstellung in *Scharfschaltung und Aufnahme*: „Bild in Bereitschaft halten“. Dann läuft ffmpeg dauerhaft mit und legt zwei Bilder pro Sekunde aus dem Hauptstream im internen Zwischenordner ab (die letzten 5 Sekunden, ältere werden gelöscht). Geht die Haustür auf oder klingelt es, wird das erste Bild sofort im selben Aufruf gespeichert, ohne Timer und ohne Anfrage an die Kamera. Die folgenden Bilder sind wie bisher scharfe Einzelbilder der Kamera. Auch das erste Bild bei Kamera-Alarmen kommt dann aus der Bereitschaft. Ein ffmpeg-Lauf dauert 10 Minuten, der nächste startet kurz vorher; fällt die Kamera weg, startet das Modul ffmpeg nach etwa 10 Sekunden neu.
+- *Warum:* Das erste Bild kam erst nach dem Einzelbild der Kamera, und das braucht bei der Kamera 1,5 bis 2 Sekunden. Bis dahin war die Tür schon weit offen. Gemessen gegen eine nachgebaute Kamera mit 1,5 s Antwortzeit: bisher erstes Bild nach 1,5 s, mit Bereitschaft nach unter 0,1 s (dazu kommt die Verzögerung des Videostreams von etwa einer halben bis einer Sekunde).
+
+### Geändert
+- **Schwenk auf das Preset im eigenen Ablauf:** Der Befehl an die Kamera läuft über einen eigenen Timer. Die Bilder warten nicht mehr, bis die Kamera den Befehl bestätigt hat.
+- Haustür und Klingel nehmen nie mehr ein zwischengespeichertes Bild einer anderen Serie (z. B. der Einbruchserkennung), das von kurz vor dem Öffnen sein könnte.
+
+### Nach dem Update einstellen
+- Den Haken „Bild in Bereitschaft halten“ setzen und „Übernehmen“. Voraussetzung ist der ffmpeg-Pfad (wie bei der Aufnahme auf den PC).
+- Hinweis: ffmpeg läuft dann ständig und belegt eine Verbindung zur Kamera und etwas Rechenzeit auf dem PC. Nach dem Ausschalten oder dem Ändern des Stream-Benutzers läuft der alte ffmpeg-Lauf noch bis zu 10 Minuten zu Ende.
+
 ## 3.16 – 30.12.2026
 
 Grundlage: 3.15.

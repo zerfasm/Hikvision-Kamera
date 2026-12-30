@@ -631,6 +631,11 @@
                     "maximum": 20
                 },
                 {
+                    "type": "CheckBox",
+                    "name": "StandbyPicture",
+                    "caption": "Keep a current picture ready (ffmpeg runs permanently): first door and doorbell picture without waiting for the camera"
+                },
+                {
                     "type": "Label",
                     "caption": "Network storage (NAS)"
                 },

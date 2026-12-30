@@ -284,6 +284,12 @@ class HikvisionPTZ extends IPSModule
         $this->RegisterAttributeString('ClipJobs', '[]');
         $this->RegisterAttributeString('ClipsDone', '[]');
         $this->RegisterTimer('Clips', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'ClipTimer\', 0);');
+        // 3.17: standby picture (ffmpeg keeps a current picture ready) and preset moves in their own thread
+        $this->RegisterPropertyBoolean('StandbyPicture', false);
+        $this->RegisterAttributeInteger('StandbyStart', 0);
+        $this->RegisterTimer('Standby', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'StandbyCheck\', 0);');
+        $this->RegisterAttributeString('MoveQueue', '[]');
+        $this->RegisterTimer('PresetMove', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'PresetMove\', 0);');
         $this->RegisterPropertyString('NASAddress', '');
         $this->RegisterPropertyString('NASPath', '');
         $this->RegisterPropertyString('NASType', 'NFS');
@@ -371,6 +377,7 @@ class HikvisionPTZ extends IPSModule
         $this->RenderLog();
 
         $this->SetTimerInterval('Storage', 600 * 1000);
+        $this->SetTimerInterval('Standby', $this->StandbyEnabled() ? 3000 : 0);
         $this->SetTimerInterval('Update', max(0, $this->ReadPropertyInteger('UpdateInterval')) * 1000);
         $this->SetTimerInterval('Snapshot', $this->ReadPropertyBoolean('CreateSnapshot') ? max(0, $this->ReadPropertyInteger('SnapshotInterval')) * 1000 : 0);
 
@@ -549,6 +556,12 @@ class HikvisionPTZ extends IPSModule
                 return;
             case 'ClipTimer':
                 $this->FetchClips();
+                return;
+            case 'StandbyCheck':
+                $this->StandbyCheck();
+                return;
+            case 'PresetMove':
+                $this->RunMoves();
                 return;
             case 'MonitorModeChanged':
                 // 3.14: show the arming check boxes only for "Only when armed" (takes effect with "Apply")
@@ -1175,6 +1188,38 @@ class HikvisionPTZ extends IPSModule
             ];
             return $jobs;
         });
+        // 3.17: front door and doorbell: the first picture comes from the standby picture, right now in this call
+        // (no timer, no waiting for the camera). The following pictures are sharp snapshots of the camera.
+        if (in_array($kind, ['door', 'bell'], true) && ($data = $this->StandbyFrame()) !== '') {
+            $this->SetSnapshotMedia($data);
+            $first = null;
+            $this->ChangePictureJobs(function (array $jobs) use ($kind, $source, $data, &$first): array {
+                $key = $kind . '|' . $source;
+                if (!isset($jobs[$key])) {
+                    return $jobs;
+                }
+                $job = &$jobs[$key];
+                $first = $job;
+                $job['hash'] = md5($data);
+                // 3.18: the standby picture lags 0.5-1 s behind; one more standby picture per second follows
+                // for the first seconds, so the moment someone stands in the door is not missed
+                $job['burst'] = self::STANDBY_BURST;
+                $job['next'] = microtime(true) + 1;
+                $job['move'] = 0;
+                if ($job['left'] > 0 && --$job['left'] === 0) {
+                    unset($job, $jobs[$key]);
+                }
+                return $jobs;
+            });
+            if ($first !== null) {
+                if ($first['folder'] !== '') {
+                    $this->SavePicture($data, $first['folder'], $first['label']);
+                }
+                if ($first['move'] > 0) {
+                    $this->QueueMove($first['label'], $first['move']);
+                }
+            }
+        }
         $this->SetTimerInterval('Pictures', 50);
         return $moveLater;
     }
@@ -1193,6 +1238,48 @@ class HikvisionPTZ extends IPSModule
             $due = array_filter($jobs, static function (array $job) use ($now): bool {
                 return (float) $job['next'] <= $now;
             });
+            // 3.18: front door / doorbell in the first seconds: pictures from the standby picture, once per second
+            $burst = array_filter($due, static function (array $job): bool {
+                return ($job['burst'] ?? 0) > 0;
+            });
+            if (count($burst) > 0) {
+                $frame = $this->StandbyFrame();
+                $frameHash = $frame === '' ? '' : md5($frame);
+                foreach ($burst as $key => $job) {
+                    if ($frame !== '' && $frameHash !== $job['hash'] && $job['folder'] !== '') {
+                        $this->SavePicture($frame, $job['folder'], $job['label'] ?? $job['source']);
+                    }
+                    unset($due[$key]);
+                }
+                if ($frame !== '') {
+                    $this->SetSnapshotMedia($frame);
+                }
+                $this->ChangePictureJobs(function (array $jobs) use ($burst, $frame, $frameHash): array {
+                    foreach (array_keys($burst) as $key) {
+                        if (!isset($jobs[$key])) {
+                            continue;
+                        }
+                        $job = &$jobs[$key];
+                        if ($frame === '') {
+                            // no standby picture: continue with snapshots of the camera at once
+                            $job['burst'] = 0;
+                            $job['next'] = microtime(true);
+                            unset($job);
+                            continue;
+                        }
+                        $new = $frameHash !== $job['hash'];
+                        $job['burst'] = $new ? $job['burst'] - 1 : $job['burst'];
+                        $job['next'] = microtime(true) + ($new ? 1 : 0.25);
+                        $job['hash'] = $frameHash;
+                        if ($new && $job['left'] > 0 && --$job['left'] === 0) {
+                            unset($job, $jobs[$key]);
+                            continue;
+                        }
+                        unset($job);
+                    }
+                    return $jobs;
+                });
+            }
             $data = '';
             $wait = false;
             if (count($due) > 0) {
@@ -1223,8 +1310,9 @@ class HikvisionPTZ extends IPSModule
                     $moves[$key] = [(string) ($job['label'] ?? $job['source']), (int) $job['move']];
                 }
             }
+            // 3.17: in its own thread, so the pictures do not wait for the answer of the camera
             foreach ($moves as [$label, $preset]) {
-                $this->MoveForEvent($label, $preset);
+                $this->QueueMove($label, $preset);
             }
             $recording = $this->GetValue('Recording');
             $presetWait = max(0, $this->ReadPropertyInteger('PresetWait'));
@@ -1272,6 +1360,128 @@ class HikvisionPTZ extends IPSModule
      * Since 3.9 inside the IP-Symcon folder with a random name (no longer in the shared temp folder),
      * so that no other user of the PC can prepare it beforehand.
      */
+    // ---------------------------------------------------------------------------------------------
+    // 3.17: standby picture. A permanent ffmpeg process takes two pictures per second from the main
+    // stream into the frame folder. Front door and doorbell take their first picture from it at once,
+    // instead of waiting 1-2 s for a snapshot of the camera.
+    // ---------------------------------------------------------------------------------------------
+
+    /** One ffmpeg run lasts this long; the next one starts shortly before, so there is no gap. */
+    private const STANDBY_RUN = 600;
+    /** A standby picture older than this is not used. */
+    private const STANDBY_MAX_AGE = 2;
+    /** 3.18: standby pictures after the first one (one per second), then sharp snapshots of the camera. */
+    private const STANDBY_BURST = 3;
+
+    private function StandbyEnabled(): bool
+    {
+        return $this->ReadPropertyBoolean('StandbyPicture') && $this->ReadPropertyString('Host') !== '' && trim($this->ReadPropertyString('FFmpegPath')) !== '';
+    }
+
+    /** Timer (every 3 s): keeps ffmpeg running and removes old standby pictures. */
+    private function StandbyCheck(): void
+    {
+        if (!$this->StandbyEnabled()) {
+            $this->SetTimerInterval('Standby', 0);
+            return;
+        }
+        if (!$this->PrepareFrameFolder()) {
+            return;
+        }
+        clearstatcache();
+        foreach (glob($this->FrameFolder() . DIRECTORY_SEPARATOR . 's_*.jpg') ?: [] as $file) {
+            if ((int) @filemtime($file) < time() - 5) {
+                @unlink($file);
+            }
+        }
+        $age = time() - $this->ReadAttributeInteger('StandbyStart');
+        $fresh = $this->StandbyFrame() !== '';
+        // start again if no picture comes (camera was away, ffmpeg ended) or shortly before the run ends
+        if ((!$fresh && $age > 10) || $age >= self::STANDBY_RUN - 4) {
+            $this->StartStandby();
+        }
+    }
+
+    private function StartStandby(): void
+    {
+        [$streamUser, $streamPassword] = $this->StreamCredentials();
+        $url = sprintf('rtsp://%s:%s@%s:%d/Streaming/Channels/%d01',
+            rawurlencode($streamUser), rawurlencode($streamPassword),
+            $this->ReadPropertyString('Host'), $this->ReadPropertyInteger('RTSPPort'), $this->Channel());
+        $pattern = $this->FrameFolder() . DIRECTORY_SEPARATOR . 's_' . time() . '_%06d.jpg';
+        $args = sprintf('-hide_banner -loglevel error -rtsp_transport tcp -i "%s" -t %d -map 0:v:0 -an -vf fps=2 -q:v 2 -y "%s"', $url, self::STANDBY_RUN, $pattern);
+        $ffmpeg = $this->ReadPropertyString('FFmpegPath');
+        $this->SendDebug('Standby', $this->Mask($ffmpeg . ' ' . str_replace(rawurlencode($streamPassword), '***', $args)), 0);
+        if (function_exists('IPS_Execute')) {
+            IPS_Execute($ffmpeg, $args, false, false);
+        } else {
+            exec(escapeshellcmd($ffmpeg) . ' ' . $args . ' > /dev/null 2>&1 &');
+        }
+        $this->WriteAttributeInteger('StandbyStart', time());
+    }
+
+    /** Newest complete standby picture, '' if there is none or it is too old. */
+    private function StandbyFrame(): string
+    {
+        if (!$this->StandbyEnabled() || !$this->FrameFolderSafe()) {
+            return '';
+        }
+        clearstatcache();
+        $files = [];
+        foreach (glob($this->FrameFolder() . DIRECTORY_SEPARATOR . 's_*.jpg') ?: [] as $file) {
+            $time = (int) @filemtime($file);
+            if ($time >= time() - self::STANDBY_MAX_AGE) {
+                $files[$file] = sprintf('%011d', $time) . basename($file);
+            }
+        }
+        arsort($files, SORT_STRING);
+        foreach (array_keys($files) as $file) {
+            $data = (string) @file_get_contents($file);
+            // skip the file that ffmpeg is just writing: a complete JPG ends with FF D9
+            if (strlen($data) > 100 && strncmp($data, "\xFF\xD8", 2) === 0 && substr($data, -2) === "\xFF\xD9") {
+                return $data;
+            }
+        }
+        return '';
+    }
+
+    /** Moves to the preset in its own thread (timer), so that nobody waits for the answer of the camera. */
+    private function QueueMove(string $label, int $preset): void
+    {
+        $name = 'HIKPTZ.Moves.' . $this->InstanceID;
+        $locked = IPS_SemaphoreEnter($name, 2000);
+        try {
+            $queue = json_decode($this->ReadAttributeString('MoveQueue'), true) ?: [];
+            $queue[] = [$label, $preset];
+            $this->WriteAttributeString('MoveQueue', json_encode($queue));
+            $this->SetTimerInterval('PresetMove', 10);
+        } finally {
+            if ($locked) {
+                IPS_SemaphoreLeave($name);
+            }
+        }
+    }
+
+    private function RunMoves(): void
+    {
+        $name = 'HIKPTZ.Moves.' . $this->InstanceID;
+        $locked = IPS_SemaphoreEnter($name, 2000);
+        try {
+            $this->SetTimerInterval('PresetMove', 0);
+            $queue = json_decode($this->ReadAttributeString('MoveQueue'), true) ?: [];
+            $this->WriteAttributeString('MoveQueue', '[]');
+        } finally {
+            if ($locked) {
+                IPS_SemaphoreLeave($name);
+            }
+        }
+        // several events at once: one move to the last preset is enough
+        $last = end($queue);
+        if (is_array($last)) {
+            $this->MoveForEvent((string) $last[0], (int) $last[1]);
+        }
+    }
+
     private function FrameFolder(): string
     {
         $name = $this->ReadAttributeString('FrameDir');
@@ -1329,6 +1539,9 @@ class HikvisionPTZ extends IPSModule
             return;
         }
         foreach (glob($this->FrameFolder() . DIRECTORY_SEPARATOR . '*.jpg') ?: [] as $file) {
+            if (strpos(basename($file), 's_') === 0) {
+                continue; // standby pictures are cleared by StandbyCheck()
+            }
             if ($age === 0 || (int) @filemtime($file) < time() - $age) {
                 @unlink($file);
             }
@@ -1379,6 +1592,10 @@ class HikvisionPTZ extends IPSModule
     {
         $this->pictureFromCamera = false;
         $data = $fromCamera ? '' : $this->NewestFrame();
+        if ($data === '' && !$fromCamera) {
+            // 3.17: the standby picture is current and needs no request to the camera
+            $data = $this->StandbyFrame();
+        }
         if ($data !== '') {
             return $data;
         }
@@ -1389,7 +1606,8 @@ class HikvisionPTZ extends IPSModule
             $busy = $this->GetValue('Recording') || $this->ReadAttributeString('PictureJobs') !== '{}';
             $cache = $this->FrameFolder() . DIRECTORY_SEPARATOR . 'last.jpg';
             clearstatcache();
-            if ($busy && $this->FrameFolderSafe() && is_file($cache) && filemtime($cache) >= time() - 1) {
+            // 3.17: not for door and doorbell, the shared picture could be from before the door opened
+            if (!$fromCamera && $busy && $this->FrameFolderSafe() && is_file($cache) && filemtime($cache) >= time() - 1) {
                 return (string) @file_get_contents($cache);
             }
             $data = $this->Get(sprintf('/ISAPI/Streaming/channels/%d01/picture', $this->Channel()), $quiet);
